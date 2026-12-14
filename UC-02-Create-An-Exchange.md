@@ -62,45 +62,63 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   autonumber
-  actor G as Guest
-  participant FORM as Exchange Form
-  participant GAPI as Guest API
-  participant AGG as Exchange Aggregate
-  participant OUT as Exchange Outbox
-  participant CAPI as Internal Custody API
-  participant POOL as Deposit Address Pool
-  participant BG as BitGo
-  participant WF as Exchange Workflow
-
-  GAPI->>CAPI: PUT /internal/v1/exchanges/:exchangeId/deposit-address send Asset [HTTP]
-  CAPI->>POOL: reserve, the Exchange ID is the idempotency key
-  alt the Exchange already holds an address, or a free released slot exists
-    POOL-->>CAPI: assigned address
-  else a new slot is claimed under claimed_until
-    POOL->>BG: POST /api/v2/:coin/wallet/:walletId/address [HTTPS]
-    BG-->>POOL: new address, filled into the slot
-  else the pool for the Asset is full
-    CAPI-->>GAPI: 409 CSW-CUS-0002
-    GAPI-->>FORM: 409 CSW-EXC-0029 no Deposit Address free, try again later
+  box rgb(243,244,246) People
+    actor G as Guest
   end
-  CAPI-->>GAPI: DepositAddressResponse exchangeId, Asset, address
-  GAPI->>AGG: createNew with the action secret's SHA-256, Stage AWAITING_DEPOSIT, deadline now plus 24 h
-  AGG->>OUT: ExchangeWorkflowStart entry key exchangeId [outbox row, same MySQL transaction]
-  GAPI-->>FORM: 201 ExchangeResponse Exchange ID, Status WAITING, Estimate, Deposit Address, deadline
-  OUT->>WF: start run, Workflow ID is the Exchange ID [Temporal]
-  Note over OUT,WF: Retried until it succeeds. Already started counts as done.<br/>The 24 h expiry timer starts here (UC-04).
-  FORM->>FORM: keep Exchange and action secret in localStorage
-  FORM-->>G: Exchange ID, private link /exchanges/:exchangeId with the secret in the fragment, deposit instructions
+  box rgb(219,234,254) website
+    participant FORM as Exchange Form
+  end
+  box rgb(204,251,241) exchange-service
+    participant GAPI as Guest API
+    participant AGG as Exchange Aggregate
+    participant OUT as Exchange Outbox
+  end
+  box rgb(254,243,199) Platform
+    participant WF as Exchange Workflow
+  end
+  box rgb(219,234,254) custody-service
+    participant POOL as Deposit Address Pool
+  end
+  box rgb(243,244,246) Vendor
+    participant BG as BitGo
+  end
+
+  GAPI->>POOL: reserve Deposit Address [HTTP]
+  alt address free in the pool
+    POOL-->>GAPI: Deposit Address
+  else new address needed
+    POOL->>BG: create address [HTTPS]
+    BG-->>POOL: new address
+    POOL-->>GAPI: Deposit Address
+  else pool full
+    POOL-->>GAPI: 409 pool full
+    GAPI-->>FORM: 409 try again later
+  end
+  GAPI->>AGG: create Exchange
+  AGG->>OUT: Workflow start entry
+  Note over AGG,OUT: one MySQL transaction
+  GAPI-->>FORM: 201 Exchange
+  OUT->>WF: start Workflow [Temporal]
+  Note over OUT,WF: retried until started, starts 24 h expiry
+  FORM->>FORM: keep action secret
+  FORM-->>G: private link, deposit instructions
 ```
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: HTTP request, in-process call, or the outbox relay's Temporal start |
+| Coloured column groups | Layers, left to right in every use case: People, website, exchange-service, platform (Kafka, Temporal), domain services, vendors |
+| `->>` | Call or message |
 | `-->>` | Reply |
-| `[HTTP]` | exchange-service's Service Clients (OpenFeign) to an `/internal/v1/**` route on the private network (ADR-0017) |
-| `[HTTPS]` | Through the ingress from the browser, or to a vendor API |
-| `[outbox row]` | A row written in the same MySQL transaction as the Exchange; the relay acts after commit (ADR-0024) |
-| `:exchangeId`, `:coin` | Path placeholders; Mermaid text cannot hold braces |
+| `[HTTP]`, `[HTTPS]`, `[Temporal]` | Transport; no tag means an in-process call |
+
+| Step | Detail |
+|---|---|
+| 1 | `PUT /internal/v1/exchanges/:exchangeId/deposit-address` on the private network (ADR-0017); the Exchange ID is the idempotency key |
+| 3 | A new pool slot is claimed under `claimed_until`, then BitGo `POST /api/v2/:coin/wallet/:walletId/address` |
+| 6–7 | custody-service answers 409 `CSW-CUS-0002`; the Guest API answers 409 `CSW-EXC-0029` |
+| 8–9 | `createNew` stores the action secret's SHA-256, Stage `AWAITING_DEPOSIT`, deadline now plus 24 h, and writes an `ExchangeWorkflowStart` outbox row in the same transaction (ADR-0024) |
+| 11 | The relay starts the Workflow with Workflow ID = Exchange ID; "already started" counts as done |
+| 12 | The website keeps the Exchange and action secret in `localStorage`; the private link carries the secret in its fragment |
 
 ## Narrative
 

@@ -6,79 +6,100 @@ The services are split only where there is an outside vendor or an audit boundar
 
 ```mermaid
 flowchart TB
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+  classDef person fill:#e5e7eb,stroke:#374151,color:#111
+  classDef external fill:#f3f4f6,stroke:#6b7280,stroke-dasharray:4,color:#111
+  classDef container fill:#dbeafe,stroke:#1e3a8a,color:#111
+  classDef infra fill:#fef3c7,stroke:#92400e,color:#111
+  classDef tier fill:#ffffff,stroke:#cbd5e1,color:#334155
 
-  G(["Guest<br/>[Persona]"]):::person
-  O(["Operator<br/>[Persona]"]):::person
-
-  subgraph CSYS["crypto-swap [Software system]"]
-    ING["Ingress<br/>[Container: platform, nginx locally]<br/>One origin; forwards only public routes"]:::infra
-    WEB["website<br/>[Container: Next.js 16]<br/>Exchange form, status page, tracker"]:::container
-    EX["exchange-service<br/>[Container: Spring Boot]<br/>Guest and Ops APIs, Estimator,<br/>Exchange Workflow, notices"]:::container
-    CU["custody-service<br/>[Container: Spring Boot]<br/>Deposit Address pool, deposits, transfers"]:::container
-    VE["venue-service<br/>[Container: Spring Boot]<br/>Quotes, funding, Venue Orders, withdrawals"]:::container
-    LE["ledger-service<br/>[Container: Spring Boot]<br/>Double-entry Postings and balances"]:::container
-    CO["compliance-service<br/>[Container: Spring Boot]<br/>Screening, policy, compliance record"]:::container
-    K[("Kafka<br/>[Container: message broker]<br/>Request and result topics, DLTs")]:::infra
-    T["Temporal<br/>[Container: workflow engine]<br/>Exchange and Extra Deposit Workflows"]:::infra
-    DBX[("exchange_service<br/>[Store: MySQL]")]:::store
-    DBC[("custody_service<br/>[Store: MySQL]")]:::store
-    DBV[("venue_service<br/>[Store: MySQL]")]:::store
-    DBL[("ledger_service<br/>[Store: MySQL]")]:::store
-    DBO[("compliance_service<br/>[Store: MySQL]")]:::store
+  subgraph T1["1 · People"]
+    direction LR
+    G(["Guest<br/>[Persona]"]):::person
+    O(["Operator<br/>[Persona]"]):::person
   end
 
-  BG["BitGo<br/>[External system]"]:::external
-  BN["Binance<br/>[External system]"]:::external
-  DI["Didit<br/>[External system]"]:::external
-  PM["Postmark<br/>[External system]"]:::external
+  subgraph T2["2 · Front door — one origin"]
+    ING["Ingress<br/>[nginx]<br/>forwards public routes only"]:::infra
+  end
 
-  G -- "Pages; /v1/guest requests [HTTPS]" --> ING
-  ING -- "Pages [HTTP]" --> WEB
-  ING -- "/v1/guest/** [HTTP]" --> EX
-  BG -- "/webhooks/bitgo/** transfer hint [HTTPS]" --> ING
-  ING -- "Webhook [HTTP]" --> CU
-  O -- "/ops/v1/** with operator key [HTTP, private network]" --> EX
+  subgraph T3["3 · Applications"]
+    direction LR
+    WEB["website<br/>[Next.js]<br/>form, status, tracker"]:::container
+    EX["exchange-service<br/>[Spring Boot · MySQL]<br/>Guest API, Ops API, Estimator,<br/>Workflow, Notifier, Outbox"]:::container
+  end
 
-  EX -- "Deposit Address, address checks, network fees [HTTP /internal]" --> CU
-  EX -- "Estimates, funding address [HTTP /internal]" --> VE
-  EX -- "Address screening, compliance record [HTTP /internal]" --> CO
-  EX -- "Postings for Ops [HTTP /internal]" --> LE
+  subgraph T4["4 · Platform"]
+    direction LR
+    TMP["Temporal<br/>[workflow engine]<br/>durable timers"]:::infra
+    K[("Kafka<br/>[broker]<br/>requests and results")]:::infra
+  end
 
-  EX -- "Requests: transfer, address release, watch, Venue Order,<br/>withdraw, posting, screening [Kafka]" --> K
-  K -- "Results: deposits, transfers, credits, fills,<br/>withdrawals, postings, decisions [Kafka]" --> EX
-  CU <-->|"Transfer requests / deposit and transfer results [Kafka]"| K
-  VE <-->|"Commands / settled events [Kafka]"| K
-  LE <-->|"Posting requests / results [Kafka]"| K
-  CO <-->|"Screening requests / decisions [Kafka]"| K
+  subgraph T5["5 · Domain services — each owns its MySQL database"]
+    direction LR
+    subgraph MM["Money movers"]
+      direction LR
+      CU["custody-service<br/>[Spring Boot]<br/>Deposit Addresses, transfers"]:::container
+      VE["venue-service<br/>[Spring Boot]<br/>terms, orders, withdrawals"]:::container
+    end
+    subgraph BC["Books and checks"]
+      direction LR
+      LE["ledger-service<br/>[Spring Boot]<br/>double-entry Postings"]:::container
+      CO["compliance-service<br/>[Spring Boot]<br/>proceed, hold or refuse"]:::container
+    end
+  end
 
-  EX -- "Start, signal, Activity tasks [gRPC]" --> T
-  EX --- DBX
-  CU --- DBC
-  VE --- DBV
-  LE --- DBL
-  CO --- DBO
+  subgraph T6["6 · Outside world — each vendor behind one service"]
+    direction LR
+    BG["BitGo<br/>[custody vendor]"]:::external
+    BN["Binance<br/>[Venue]"]:::external
+    DI["Didit<br/>[screening]"]:::external
+    PM["Postmark<br/>[email]"]:::external
+  end
 
-  CU -- "Addresses, sends, transfer look-ups [HTTPS via BitGo Express]" --> BG
-  VE -- "Prices, Venue Orders, withdrawals, deposit history [HTTPS]" --> BN
-  CO -- "Screening [HTTPS]" --> DI
-  EX -- "Email notice [HTTPS]" --> PM
+  T1 ~~~ T2 ~~~ T3 ~~~ T4 ~~~ T5 ~~~ T6
+
+  G -->|"1"| ING
+  ING -->|"2 pages"| WEB
+  ING -->|"3 /v1/guest"| EX
+  O -->|"4 /ops/v1"| EX
+  EX -->|"5 start, signal"| TMP
+  EX ==>|"6 requests"| K
+  K ==>|"7 commands"| T5
+  EX -.->|"8 sync reads"| T5
+  CU -->|"9"| BG
+  VE -->|"10"| BN
+  CO -->|"11"| DI
+  EX -->|"12"| PM
+
+  class T1,T2,T3,T4,T5,T6 tier
 ```
 
 | Shape / style | Meaning |
 |---|---|
+| Numbered tier box | One layer. Layers run top to bottom, and every arrow points down, from the element that starts the interaction to the one it uses |
 | Stadium, grey | Persona |
-| Rectangle, blue | Container that we build (a service or the website) |
-| Amber | Platform container we run but do not write (ingress, Kafka, Temporal) |
-| Cylinder, green | A service's own database; only that service touches it (undirected line) |
-| Dashed border | External system |
-| `[HTTP /internal]` | Synchronous call under `/internal/v1/**`, admitted by the private network (ADR-0017). Drawn from the caller; the label names what comes back |
-| `[Kafka]` | Asynchronous event, written through the publisher's outbox (ADR-0014) |
-| Two-headed arrow | Both directions; the label lists each direction as `out / in` |
+| Rectangle, blue | Container we build (a service or the website) |
+| Rectangle or cylinder, amber | Platform we run but do not write (ingress, Temporal, Kafka) |
+| Dashed border, grey | External system |
+| Thin solid arrow | Synchronous call (HTTP, gRPC) |
+| Thick arrow | Asynchronous Kafka message through the sender's outbox; results come back the same way |
+| Dotted arrow | Synchronous read under `/internal/v1/**` |
+| Arrow number | The row in the flow table below |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | Guest → Ingress | Pages and Guest API calls, one origin (ADR-0023) | HTTPS |
+| 2 | Ingress → website | Pages | HTTP |
+| 3 | Ingress → exchange-service | `/v1/guest/**`: Estimates, create, view, refund address, approval | HTTP |
+| 4 | Operator → exchange-service | `/ops/v1/**` with an operator key, from the private network (ADR-0025) | HTTP |
+| 5 | exchange-service → Temporal | Workflow start and signals; Temporal runs the Workflow and its Activities | gRPC |
+| 6 | exchange-service → Kafka | Requests: transfer, address release, deposit watch, Venue Order, withdraw, Posting, screening. Results come back on result topics | Kafka |
+| 7 | Kafka → domain services | Each service consumes its own request topics and publishes its results | Kafka |
+| 8 | exchange-service → domain services | Deposit Address, address checks, network fees, venue terms, funding address, address screening, compliance record, Postings for Ops | HTTP `/internal/v1` |
+| 9 | custody-service → BitGo | Addresses, sends, transfer look-ups. BitGo's webhook comes back in through the Ingress to `/webhooks/bitgo/**` | HTTPS |
+| 10 | venue-service → Binance | Prices, Venue Orders, withdrawals, deposit history | HTTPS |
+| 11 | compliance-service → Didit | Address and transfer screening | HTTPS |
+| 12 | exchange-service → Postmark | Email notices (ADR-0028) | HTTPS |
 
 ## Ownership
 
