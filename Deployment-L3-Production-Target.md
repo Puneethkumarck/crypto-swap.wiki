@@ -6,101 +6,57 @@
 
 Sources: ADR-0005, ADR-0012, ADR-0015, ADR-0017, ADR-0018, ADR-0023, ADR-0025, ADR-0027, and the services' base `application.yml` (ports and environment variables, **observed**). Where an older ADR (0008, 0010) says Postgres, SQS, SNS or "the platform is AWS", the later ADRs 0010, 0014 and 0015 replace it; this view uses the later text.
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![Production target as six layers: internet, edge, the private network's website and exchange-service, the four domain services, BitGo Express, Kafka and MySQL, then outbound vendors and Temporal Cloud](img/dep_l3_production_target.svg)
 
-  G(["Guest<br/>[Persona: external]<br/>Browser"]):::person
-  O(["Operator<br/>[Persona: internal]"]):::person
-  BG["BitGo<br/>[External system]<br/>Webhooks and wallet API"]:::external
-
-  subgraph PROV["Hosting provider, UNDECIDED [Environment: production target]"]
-    ING["Ingress<br/>[Container: platform, product UNDECIDED]<br/>One origin, HTTPS, sets X-Client-IP"]:::infra
-    VPN["VPN or bastion<br/>[Resource: UNDECIDED]"]:::infra
-    subgraph PRIV["Private network [Resource: no inbound from the internet]"]
-      WEB["website<br/>[Container: Next.js server]<br/>W1 to W5"]:::container
-      EX["exchange-service<br/>[Container: Spring Boot]<br/>E1 to E19; app 8080, management 8081"]:::container
-      CU["custody-service<br/>[Container: Spring Boot]<br/>C1 to C8; app 8080, management 8081"]:::container
-      VE["venue-service<br/>[Container: Spring Boot]<br/>V1 to V6; app 8080, management 8081"]:::container
-      LE["ledger-service<br/>[Container: Spring Boot]<br/>L1 to L4; app 8080, management 8081"]:::container
-      CO["compliance-service<br/>[Container: Spring Boot]<br/>O1 to O6; app 8080, management 8081"]:::container
-      BX["BitGo Express<br/>[Container: vendor proxy, placement UNDECIDED]"]:::infra
-      K[("Kafka<br/>[Container: platform, UNDECIDED]")]:::infra
-      DB[("MySQL 8.4<br/>[Store: 5 databases, one per service]")]:::store
-      MON["Probes and metrics scraper<br/>[Resource: UNDECIDED]"]:::infra
-    end
-  end
-
-  TC["Temporal Cloud<br/>[External system: SaaS, ADR-0005]<br/>namespace TEMPORAL_NAMESPACE"]:::external
-  BN["Binance<br/>[External system]"]:::external
-  DI["Didit<br/>[External system]"]:::external
-  PM["Postmark<br/>[External system]"]:::external
-
-  G -- "Pages and /v1/guest/** [HTTPS 443]" --> ING
-  BG -- "/webhooks/bitgo/** [HTTPS 443]" --> ING
-  ING -- "Every other path [HTTP]" --> WEB
-  ING -- "/v1/guest/** [HTTP 8080]" --> EX
-  ING -- "/webhooks/{vendor}/** [HTTP 8080]" --> CU
-
-  O -- "Joins [VPN or SSH]" --> VPN
-  VPN -- "/ops/v1/** with Bearer key [HTTP 8080]" --> EX
-
-  EX -- "/internal/v1/** [HTTP 8080]" --> CU
-  EX -- "/internal/v1/** [HTTP 8080]" --> VE
-  EX -- "/internal/v1/** [HTTP 8080]" --> LE
-  EX -- "/internal/v1/** [HTTP 8080]" --> CO
-
-  EX -- "Produce, consume [Kafka]" --> K
-  CU -- "Produce, consume [Kafka]" --> K
-  VE -- "Produce, consume [Kafka]" --> K
-  LE -- "Produce, consume [Kafka]" --> K
-  CO -- "Produce, consume [Kafka]" --> K
-  EX -- "exchange_service [JDBC 3306]" --> DB
-  CU -- "custody_service [JDBC 3306]" --> DB
-  VE -- "venue_service [JDBC 3306]" --> DB
-  LE -- "ledger_service [JDBC 3306]" --> DB
-  CO -- "compliance_service [JDBC 3306]" --> DB
-
-  MON -- "health, prometheus [HTTP 8081]" --> EX
-  MON -- "health, prometheus [HTTP 8081], each service" --> CU
-
-  EX -- "Worker and client [gRPC over TLS, outbound]" --> TC
-  CU -- "Wallet calls [HTTP]" --> BX
-  BX -- "BitGo API [HTTPS, outbound]" --> BG
-  VE -- "REST [HTTPS, outbound]" --> BN
-  CO -- "Screening [HTTPS, outbound]" --> DI
-  EX -- "Email notice [HTTPS, outbound]" --> PM
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| `UNDECIDED` | Required by an ADR, but no product or provider chosen |
-| Outer subgraph | The hosting provider and the production environment; inner subgraph is the private network |
-| Blue | Our code |
-| Amber | Platform resources we would run |
-| Green cylinder | Store |
+| Numbered band | One layer. Read top to bottom: each layer opens connections to the one below it |
+| Box | An element: name, [type: technology], what it holds or does |
+| Box directly under another | The lower box is what the upper one connects to, unless a strip chip, the box's own text or the Connections table names another source |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the route or what is sent |
+| Chips in a box | Routes the element forwards, ports (app 8080, management 8081), or databases |
+| Dashed frame in a band | The private network: no inbound from the internet. Layers 3 to 5 are inside it; the probes and the scraper, drawn in layer 2, are inside it too |
 | Dashed border | External system |
-| Arrow | Accesses: from the element that opens the connection to its target, with route and `[protocol port]` |
-| `MON` arrows | Drawn to two services for space; the scraper reaches every service's 8081 |
+| `UNDECIDED` | Required by an ADR, but no product or provider chosen. The whole environment sits with a hosting provider that is `UNDECIDED` |
+| Colour | Blue: our code. Green and amber: the domain services, as in the context view; green also the store. Purple: platform resources we would run. Teal: the ingress and the operators' way in. Grey: personas and external systems |
+
+## Connections
+
+Each row is one connection, from the element that opens it to its target. Rows that skip a layer are only here.
+
+| From | To | Route | Protocol, port |
+|---|---|---|---|
+| Guest | Ingress | Pages and `/v1/guest/**` | HTTPS 443 |
+| BitGo | Ingress | `/webhooks/bitgo/**` | HTTPS 443 |
+| Ingress | website | Every other path | HTTP |
+| Ingress | exchange-service | `/v1/guest/**` | HTTP 8080 |
+| Ingress | custody-service | `/webhooks/{vendor}/**` | HTTP 8080 |
+| Operator | VPN or bastion | Joins | VPN or SSH |
+| VPN or bastion | exchange-service | `/ops/v1/**` with Bearer key | HTTP 8080 |
+| exchange-service | custody, venue, ledger, compliance | `/internal/v1/**` | HTTP 8080 |
+| Each service | Kafka | Produce, consume | Kafka |
+| Each service | MySQL 8.4 | Its own database: `exchange_service`, `custody_service`, `venue_service`, `ledger_service`, `compliance_service` | JDBC 3306 |
+| Probes and metrics scraper | Every service | health, prometheus | HTTP 8081 |
+| exchange-service | Temporal Cloud | Worker and client | gRPC over TLS, outbound |
+| custody-service | BitGo Express | Wallet calls | HTTP |
+| BitGo Express | BitGo | BitGo API | HTTPS, outbound |
+| venue-service | Binance | REST | HTTPS, outbound |
+| compliance-service | Didit | Screening | HTTPS, outbound |
+| exchange-service | Postmark | Email notice | HTTPS, outbound |
 
 ## What the ADRs require
 
-| Requirement | ADR | Where it shows above |
+| Requirement | ADR | Where it shows in the diagram |
 |---|---|---|
-| The ingress serves the website and the public routes on one origin. No CORS | 0023 | One ingress, three targets |
-| The ingress forwards only `/v1/guest/**` and `/webhooks/{vendor}/**` to services. No service port is reachable from outside the private network. A deployment that cannot promise this must not run v1 | 0012, 0017 | Only two service routes leave the ingress |
-| Service-to-service calls use `/internal/v1/**`, admitted by the network alone, with no credential | 0017 | exchange-service to the other four |
-| Operators reach `/ops/v1/**` only from the private network (VPN or bastion), and each call carries a key whose SHA-256 is in `OPS_OPERATORS` | 0025 | Operator through VPN |
-| The actuator answers only on the management port (`MANAGEMENT_PORT`, default 8081). The ingress never routes there; only probes and the scraper reach it | 0018 | `MON` arrows |
-| The ingress strips any client `X-Client-IP` and writes the address it accepted the connection from. exchange-service refuses a creation request without it | 0027 | Ingress card |
-| Production uses Temporal Cloud | 0005 | Temporal Cloud |
+| The ingress serves the website and the public routes on one origin. No CORS | 0023 | Ingress box, three route chips |
+| The ingress forwards only `/v1/guest/**` and `/webhooks/{vendor}/**` to services. No service port is reachable from outside the private network. A deployment that cannot promise this must not run v1 | 0012, 0017 | Only two of the ingress's route chips name a service; layers 3 to 5 sit in the private network frame |
+| Service-to-service calls use `/internal/v1/**`, admitted by the network alone, with no credential | 0017 | Strip between layers 3 and 4 |
+| Operators reach `/ops/v1/**` only from the private network (VPN or bastion), and each call carries a key whose SHA-256 is in `OPS_OPERATORS` | 0025 | Operator above the VPN or bastion box |
+| The actuator answers only on the management port (`MANAGEMENT_PORT`, default 8081). The ingress never routes there; only probes and the scraper reach it | 0018 | Probes, scraper box; `8081` chips on each service |
+| The ingress strips any client `X-Client-IP` and writes the address it accepted the connection from. exchange-service refuses a creation request without it | 0027 | Ingress box |
+| Production uses Temporal Cloud | 0005 | Temporal Cloud box |
 | No AWS service and no OAuth2. Secrets come from environment variables | 0015 | Not drawn: how they are supplied is open |
-| Each service owns its database; no service reads another's tables | 0008 | Five databases, one connection each |
+| Each service owns its database; no service reads another's tables | 0008 | Five database chips on MySQL; Connections table |
 
 ## Configuration each service reads (observed)
 

@@ -15,70 +15,22 @@ Each fact is tagged **observed** (read in the file named) or **assumed** (inferr
 
 ## Level 1: topology
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![Development topology as a board: lanes maintainer, coding agent, review agents, GitHub, delivery processes, environments; numbered steps from labelling an issue to CI on main, then the sandbox start; deploy and production not built](img/dev_readme.svg)
 
-  MT(["Maintainer<br/>[Persona: employee]<br/>Triages issues, decides architecture,<br/>merges held pull requests"]):::person
-  CA(["Coding agent<br/>[Persona: agent, Claude Code]<br/>Works one issue per run"]):::person
-  RA(["Review agents<br/>[Persona: agent, fresh per issue]<br/>Spec review and code review"]):::person
-
-  GI["GitHub Issues<br/>[External system: issue tracker]<br/>ready-for-agent, ready-for-human"]:::external
-
-  subgraph REPO["crypto-swap [Repository: GitHub, one monorepo]"]
-    MAIN["main<br/>[Branch]"]:::container
-    FEAT["feat/N-change-name<br/>[Branch]"]:::container
-    PRQ["Pull request<br/>[Pull request: squash merge]"]:::container
-  end
-
-  P1["Work loop: /issue-to-pr<br/>[Delivery process: agent skill]"]:::component
-  P2["Merge gate: make check<br/>[Delivery process: local, before merge]"]:::component
-  P3["CI: check.yml<br/>[Delivery process: GitHub Actions]"]:::component
-  P4["Sandbox start: local/sandbox.sh up<br/>[Delivery process: manual]"]:::component
-  P5["Deploy<br/>[Delivery process: NOT BUILT]"]:::component
-
-  subgraph ENVS["Environments"]
-    ENVWS["Workstation build<br/>[Environment]<br/>Laptop or agent worktree, Gradle, Docker"]:::infra
-    ENVSB["Local sandbox<br/>[Environment]<br/>Whole system on a laptop,<br/>vendor test environments"]:::infra
-    ENVCI["CI<br/>[Environment]<br/>GitHub-hosted runner"]:::infra
-    ENVPR["Production<br/>[Environment: NOT BUILT]<br/>Decided by ADRs only"]:::infra
-  end
-
-  MT -- "Labels ready-for-agent" --> GI
-  CA -- "Picks one issue" --> GI
-  CA -- "Runs" --> P1
-  P1 -- "Commits, pushes" --> FEAT
-  RA -- "Read the diff" --> FEAT
-  P1 -- "Runs" --> P2
-  P2 -- "Builds and tests in" --> ENVWS
-  P1 -- "Opens" --> PRQ
-  FEAT --> PRQ
-  PRQ -- "Squash merge" --> MAIN
-  MT -- "Merges held pull requests" --> PRQ
-  MAIN -- "Push triggers" --> P3
-  P3 -- "Runs make check in" --> ENVCI
-  MT -- "Runs from a working tree" --> P4
-  P4 -- "Builds jars, starts processes in" --> ENVSB
-  MAIN -.-> P5
-  P5 -.-> ENVPR
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, grey | Employee or agent (persona) |
-| Dashed border, grey | A tool supplied by someone else |
-| Blue, inside the repository box | A branch or a pull request (repository element) |
-| Teal | A delivery process. `NOT BUILT` marks one that does not exist |
-| Amber | An environment. `NOT BUILT` marks one that does not exist |
-| Solid arrow | Observed: the process exists and is used |
-| Dotted arrow | Missing: what a production delivery would need |
+| Row | A lane: an employee or agent (persona), GitHub, the delivery processes, or the environments |
+| Numbered card | A step; read the numbers in order. Step 9, the sandbox start, does not follow from 1 to 8: the maintainer runs it from any working tree |
+| Card without a number | What a numbered step in the same column acts on: an issue tracker, a branch, a pull request, a delivery process or an environment |
+| Label on a card | Kind of delivery process: agent skill, merge gate (local, before merge), CI (GitHub Actions), manual |
+| Yellow | Persona: the maintainer (employee; triages issues, decides architecture, merges held pull requests), the coding agent (Claude Code, one issue per run), the review agents (fresh per issue; spec review and code review) |
+| Grey on the GitHub row | A tool supplied by someone else: GitHub Issues |
+| Blue | A branch or a pull request in the one repository |
+| Teal | A delivery process |
+| Amber | An environment |
+| Grey card labelled `NOT BUILT` | A process or environment that does not exist: what a production delivery would need |
 
-The metamodel has no style for repositories, delivery processes or environments. This view reuses `container`, `component` and `infra` for them. The `[Type]` line in each card is the real type.
+The metamodel has no notation for repositories, delivery processes or environments, so this view gives each its own lane.
 
 ### Narrative
 

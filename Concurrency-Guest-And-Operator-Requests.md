@@ -6,76 +6,39 @@
 
 ## Level 2
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![P1 Guest and operator requests as one lane per exchange-service processing unit: creation, Guest action, Ops Console, attempt cleanup, and the outbox to P3](img/conc_guest_and_operator_requests.svg)
 
-  G(["Guest<br/>[Persona]"]):::person
-  O(["Operator<br/>[Persona]"]):::person
-
-  subgraph WEBC["website [Container: Next.js 16]"]
-    W1["Exchange Form submit<br/>[Processing unit: browser session]<br/>Makes the idempotency key and action secret"]:::component
-    W2["Status Page poll loop<br/>[Processing unit: browser session]<br/>One read in flight, answers numbered"]:::component
-  end
-
-  ING["Ingress<br/>[Container: platform]"]:::infra
-
-  subgraph EXC["exchange-service [Container: Spring Boot]"]
-    U1["Creation request<br/>[Processing unit: HTTP request, WebAsyncTask 15 s]<br/>Guest API, Creation Guard, Estimator"]:::component
-    U2["Guest action request<br/>[Processing unit: HTTP request]<br/>Refund Address, approval, view"]:::component
-    U3["Ops Console request<br/>[Processing unit: HTTP request]<br/>Operator Key Filter, Ops Console API"]:::component
-    U4["Creation attempt cleanup<br/>[Processing unit: scheduled job, ShedLock]<br/>E19 Exchange Jobs, every 10 min"]:::component
-    TREQ[("exchange_creation_request<br/>[Store: table]<br/>Unique channel and idempotency key")]:::store
-    TATT[("exchange_creation_attempt<br/>[Store: table]")]:::store
-    TEX[("exchange<br/>[Store: table, optimistic version]")]:::store
-    TOPS[("exchange_operator_action<br/>[Store: table]")]:::store
-    TOUT[("exchange_outbox_record<br/>[Store: table]")]:::store
-    TLOCK[("shedlock<br/>[Store: table]")]:::store
-  end
-
-  CUS["custody-service<br/>[Container: Spring Boot]<br/>Address checks; reservation in P7"]:::container
-  VEN["venue-service<br/>[Container: Spring Boot]<br/>Venue terms for an Estimate"]:::container
-  COM["compliance-service<br/>[Container: Spring Boot]<br/>Address screening, review decisions"]:::container
-  P3["P3 Exchange lifecycle<br/>[Data pipeline]"]:::container
-
-  G -- "Pair, amount, addresses" --> W1
-  G -- "Opens status page" --> W2
-  W1 -- "Create with idempotency key [HTTP]" --> ING
-  W2 -- "Read Status, act with action secret [HTTP]" --> ING
-  ING -- "/v1/guest/** [HTTP]" --> U1
-  ING -- "/v1/guest/** [HTTP]" --> U2
-  O -- "/ops/v1/** with operator key [HTTP]" --> U3
-
-  U1 -- "Bind key to Exchange ID" --> TREQ
-  U1 -- "Attempt, own transaction" --> TATT
-  U1 -- "Terms [HTTP]" --> VEN
-  U1 -- "Validate addresses [HTTP]" --> CUS
-  U1 -- "Screen Recipient and Refund Address [HTTP]" --> COM
-  U1 -- "Exchange record" --> TEX
-  U1 -- "Workflow start entry, same transaction" --> TOUT
-  U2 -- "Stage change" --> TEX
-  U2 -- "Signal entry, same transaction" --> TOUT
-  U3 -- "Decision first [HTTP]" --> COM
-  U3 -- "Change" --> TEX
-  U3 -- "Audit row, same transaction" --> TOPS
-  U3 -- "Signal or request entry, same transaction" --> TOUT
-  U4 -- "Lock creationAttemptCleanupTask" --> TLOCK
-  U4 -- "Delete past window" --> TATT
-  TOUT -- "Start, signals, Status changes [outbox relay]" --> P3
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Teal rectangle, `[Processing unit: ...]` | Something triggered on its own |
-| Green cylinder | Data collection (table) |
-| Blue rectangle | Container outside this pipeline, or the next pipeline |
-| Amber | Platform runtime |
-| Edge label | The data element, and the transport when it leaves the container |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step. Numbers order the steps within a lane and match the table below; lanes run side by side |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| Lane per processing unit | One exchange-service unit and what it touches, left to right; a unit with more steps wraps to a second row. A column is not a moment. Lanes run at the same time, on any instance |
+| Card colour | Yellow: Guest or Operator. Blue: website. Teal: Ingress. Green: tables, custody- and venue-service. Amber: compliance-service. Purple: the next pipeline |
+| Containers | website is a Next.js 16 container; exchange-, custody-, venue- and compliance-service are Spring Boot containers; Ingress is a platform container |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | Guest → Exchange Form submit (website, Next.js 16; browser session) | Pair, amount, addresses | in the browser |
+| 2 | Exchange Form submit | Makes the idempotency key and action secret | in the browser |
+| 3 | Exchange Form submit → Ingress (platform) → Creation request (HTTP request, WebAsyncTask 15 s; Guest API, Creation Guard, Estimator) | Create with idempotency key; `/v1/guest/**` | HTTP |
+| 4 | Creation request → `exchange_creation_request` (unique channel and idempotency key) | Bind key to Exchange ID | MySQL |
+| 5 | Creation request → `exchange_creation_attempt` | Attempt, own transaction | MySQL |
+| 6 | Creation request → venue-service (Venue terms for an Estimate) | Terms | HTTP |
+| 7 | Creation request → custody-service (address checks; reservation in P7) | Validate addresses | HTTP |
+| 8 | Creation request → compliance-service (address screening, review decisions) | Screen Recipient and Refund Address | HTTP |
+| 9 | Creation request → `exchange` (optimistic version), `exchange_outbox_record` | Exchange record; Workflow start entry, same transaction | MySQL |
+| 10 | Guest → Status Page poll loop (website, browser session) | Opens status page | in the browser |
+| 11 | Status Page poll loop | One read in flight, answers numbered | in the browser |
+| 12 | Status Page poll loop → Ingress → Guest action request (HTTP request; Refund Address, approval, view) | Read Status, act with action secret; `/v1/guest/**` | HTTP |
+| 13 | Guest action request → `exchange`, `exchange_outbox_record` | Stage change; signal entry, same transaction | MySQL |
+| 14 | Operator → Ops Console request (HTTP request; Operator Key Filter, Ops Console API) | `/ops/v1/**` with operator key | HTTP |
+| 15 | Ops Console request → compliance-service | Decision first | HTTP |
+| 16 | Ops Console request → `exchange`, `exchange_operator_action`, `exchange_outbox_record` | Change; audit row and signal or request entry, same transaction | MySQL |
+| 17 | Creation attempt cleanup (scheduled job, ShedLock; E19 Exchange Jobs, every 10 min) → `shedlock` | Lock `creationAttemptCleanupTask` | MySQL |
+| 18 | Creation attempt cleanup → `exchange_creation_attempt` | Delete past window | MySQL |
+| 19 | `exchange_outbox_record` → P3 Exchange lifecycle | Start, signals, Status changes | outbox relay |
 
 ## Six questions
 

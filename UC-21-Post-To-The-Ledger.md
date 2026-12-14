@@ -11,65 +11,41 @@
 | Specs | [ledger-postings](https://github.com/Puneethkumarck/crypto-swap/blob/main/openspec/specs/ledger-postings/spec.md), [ledger-service](https://github.com/Puneethkumarck/crypto-swap/blob/main/openspec/specs/ledger-service/spec.md) |
 | ADRs | [ADR-0014](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0014-kafka-for-asynchronous-communication.md), [ADR-0024](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0024-the-exchange-workflow-asks-through-kafka.md), [ADR-0005](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0005-temporal-drives-exchange-lifecycle.md) |
 
-This is the cross-cutting pattern. Every other use case that moves money (UC-04, UC-07, UC-08, UC-09, refunds and returns) draws its Posting as one or two arrows and points here.
+This is the cross-cutting pattern. Every other use case that moves money (UC-04, UC-07, UC-08, UC-09, refunds and returns) draws its Posting as one or two steps and points here.
 
 ## Sequence
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor OPR as Operator
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant OUT as Exchange Outbox
-  participant RC as Result Consumers
-  participant OPS as Ops Console API
-  participant PC as Posting Consumer
-  participant LED as Ledger
-  participant LOUT as Ledger Outbox
-
-  WF->>ACT: requestPosting exchangeId [Temporal Activity]
-  ACT->>ACT: Stage to X_POSTING_TRIGGERED, entries from the Exchange record
-  ACT->>OUT: PostingRequestedEvent reference exchangeId:X_POSTING_TRIGGERED [outbox row, same MySQL transaction]
-  ACT-->>WF: ResultWait reference and timeout
-  OUT-->>PC: PostingRequestedEvent key exchangeId [Kafka ledger-posting-requests]
-  PC->>LED: handle PostingRequest
-  alt reference already handled
-    Note over PC,LED: Same fingerprint: redelivery ignored, nothing published.<br/>Other fingerprint: ReferenceReusedException, retries, then the DLT.
-  else balanced per Asset and within Asset decimals
-    LED->>LOUT: save Posting, PostingProcessedEvent POSTED [same MySQL transaction]
-  else unbalanced or too many decimals
-    LED->>LOUT: save PostingRefusal, PostingProcessedEvent REFUSED with reason
-  end
-  LOUT-->>RC: PostingProcessedEvent key exchangeId [Kafka ledger-posting-results]
-  RC-->>WF: signal depositPosted reference and outcome [Temporal]
-  alt POSTED before the timeout
-    WF->>ACT: applyPosting reference POSTED [Temporal Activity]
-    ACT->>ACT: Stage to X_POSTING_COMPLETED
-  else REFUSED
-    WF->>ACT: applyPosting reference REFUSED
-    ACT->>ACT: Stage to X_POSTING_FAILED, reference kept as refused
-  else no result within EXCHANGE_POSTING_TIMEOUT, 30 min
-    WF->>ACT: postingTimedOut [Temporal Activity]
-    ACT->>ACT: Stage to X_POSTING_FAILED, Guest read shows delayed
-  end
-  opt stopped in X_POSTING_FAILED
-    OPR->>OPS: POST /ops/v1/exchanges/:exchangeId/recovery RETRY [HTTP]
-    OPS->>OUT: RecoveryOrdered entry [outbox row]
-    OUT-->>WF: signal recoveryOrdered [Temporal]
-    WF->>ACT: carryOut [Temporal Activity]
-    ACT->>OUT: PostingRequestedEvent, same reference after a timeout, reference with :2 after a refusal
-  end
-```
+![UC-21: a Posting is requested, recorded once and applied, with an operator's retry on a stop, as 21 numbered steps](img/uc21_post_to_the_ledger.svg)
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: a Temporal Activity, an in-process call or an HTTP request |
-| `-->>` | Reply, or an asynchronous message: a Kafka event or a Temporal signal |
-| `[Kafka topic]` | Written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014). ledger-service topics may carry a `RESOURCE_NAME_PREFIX`. |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
 | `X_POSTING_*` | Stands for the Stage family of the movement, such as `DEPOSIT_POSTING_*` or `SWEEP_POSTING_*` |
-| `:exchangeId` | A path or reference placeholder. Mermaid text cannot hold braces, so `{exchangeId}` is written `:exchangeId`. |
-| Note | Behaviour inside one participant that has no message of its own |
+
+| Step | Detail |
+|---|---|
+| 1, 11, 13, 15, 20 | [Temporal Activity] calls |
+| 1 | `requestPosting exchangeId` |
+| 2–3 | One MySQL transaction: the Stage `X_POSTING_TRIGGERED`, entries from the Exchange record, and the outbox row for `PostingRequestedEvent`, reference `exchangeId:X_POSTING_TRIGGERED` |
+| 4 | `ResultWait` with the reference and the timeout |
+| 5 | `PostingRequestedEvent`, key `exchangeId` [Kafka `ledger-posting-requests`], published after commit |
+| 7 | The Posting and its `PostingProcessedEvent` `POSTED` are saved in the same MySQL transaction |
+| 8 | `PostingRefusal` saved, `PostingProcessedEvent` `REFUSED` with the reason |
+| 9 | `PostingProcessedEvent`, key `exchangeId` [Kafka `ledger-posting-results`] |
+| 10 | [Temporal] signal `depositPosted` with the reference and outcome |
+| 11, 13 | `applyPosting` with the reference and its outcome |
+| 15 | No result within `EXCHANGE_POSTING_TIMEOUT`, 30 min |
+| 17 | `POST /ops/v1/exchanges/{exchangeId}/recovery`, `RETRY` [HTTP] |
+| 18 | `RecoveryOrdered` entry [outbox row] |
+| 19 | [Temporal] signal `recoveryOrdered` |
+| 21 | Same reference after a timeout, reference with `:2` after a refusal |
+
+Kafka events are written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014). ledger-service topics may carry a `RESOURCE_NAME_PREFIX`. Steps 5, 9, 10 and 19 are asynchronous messages (a Kafka event or a Temporal signal); they are drawn as steps, and only step 4 is a reply.
 
 ## Narrative
 
@@ -101,7 +77,7 @@ An Activity of the Exchange Workflow writes the new Stage and a `PostingRequeste
 
 - One Posting, or one recorded refusal, exists per reference in ledger-service.
 - The Exchange is in `X_POSTING_COMPLETED`, or stopped in `X_POSTING_FAILED` for an operator.
-- Balances per account and Asset can be read on `GET /internal/v1/balances`, and an Exchange's Postings on `GET /internal/v1/exchanges/:exchangeId/postings`.
+- Balances per account and Asset can be read on `GET /internal/v1/balances`, and an Exchange's Postings on `GET /internal/v1/exchanges/{exchangeId}/postings`.
 
 ## Observed in
 

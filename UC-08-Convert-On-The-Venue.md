@@ -13,56 +13,36 @@
 
 ## Sequence
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant OUT as Exchange Outbox
-  participant VOX as Venue Order Executor
-  participant VOUT as Venue Outbox
-  participant RC as Result Consumers
-  participant BN as Binance
-
-  loop Venue Order n from 1, while a tradable remainder is left
-    WF->>ACT: requestVenueOrder n [Temporal Activity]
-    ACT->>OUT: Stage VENUE_ORDER_TRIGGERED, Venue Order n kept, PlaceVenueOrderCommand reference exchangeId:VENUE_ORDER_TRIGGERED:n [outbox row, same MySQL transaction]
-    ACT-->>WF: ResultWait with EXCHANGE_VENUE_ORDER_TIMEOUT, 30 min
-    OUT-->>VOX: PlaceVenueOrderCommand amount to sell, receive Asset, key exchangeId [Kafka venue-place-order-commands]
-    VOX->>VOX: record the Venue Order once per reference, commit a claim
-    opt a placement was attempted by an earlier delivery
-      VOX->>BN: GET /api/v3/order by client order ID [HTTPS]
-      Note over VOX,BN: Found: settle from it. Not found: left in flight, never placed again.
-    end
-    VOX->>VOX: commit the placement attempt
-    VOX->>BN: POST /api/v3/order MARKET with newClientOrderId, FULL answer [HTTPS]
-    BN-->>VOX: filled, part filled, or refused
-    VOX->>BN: GET /api/v3/myTrades for the Venue Order's fills and fees when needed [HTTPS]
-    VOX->>VOUT: Venue Order COMPLETED or FAILED, VenueOrderSettledEvent sold, proceeds, fee, tradable remainder [same MySQL transaction]
-    VOUT-->>RC: VenueOrderSettledEvent key exchangeId [Kafka venue-venue-order-status-notifications]
-    RC-->>WF: signal venueOrderSettled reference [Temporal]
-    WF->>ACT: applyVenueOrder n
-    ACT-->>WF: Stage VENUE_ORDER_COMPLETED, conversion step says whether to post and whether to re-price
-    opt the Venue Order sold something or left an unsellable leftover
-      WF->>ACT: requestVenueOrderPosting n, as in UC-21
-      Note over WF,ACT: Sold and proceeds between OWED_TO_GUESTS and VENUE,<br/>fee to VENUE_FEES, leftover to MARGIN, reference exchangeId:VENUE_ORDER_POSTING_TRIGGERED:n
-    end
-  end
-  Note over WF: No tradable remainder: the conversion is over and the payout is requested (UC-09).
-  opt Venue Order n plus 1 would pass EXCHANGE_MAX_VENUE_ORDERS, 5
-    WF->>ACT: requestVenueOrder answers no wait
-    ACT->>ACT: Stage VENUE_ORDER_FAILED, logged at ERROR, delayed
-    Note over WF: Waits for an operator's recoveryOrdered signal: RETRY places one more Venue Order for the remainder, RETURN sells back and returns.
-  end
-```
+![UC-08: Venue Orders sell the swept deposit until no tradable remainder is left, as 18 numbered steps](img/uc08_convert_on_the_venue.svg)
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: Temporal Activity, HTTP request or in-process call |
-| `-->>` | Reply, or an asynchronous message: a Kafka event or a Temporal signal |
-| `[Kafka topic]` | Written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014). venue-service topics may carry a `RESOURCE_NAME_PREFIX`. |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply, or an asynchronous message: a Kafka event or a Temporal signal |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Kafka topic in a step | Written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014). venue-service topics may carry a `RESOURCE_NAME_PREFIX` |
 | `n` | The Venue Order number, part of its reference |
 | Claim | `claimed_until`, committed before Binance is asked, as ADR-0022 asks of every vendor call that changes the world |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity |
+| 2 | Stage `VENUE_ORDER_TRIGGERED`, Venue Order n kept, and an outbox row for `PlaceVenueOrderCommand` with reference `exchangeId:VENUE_ORDER_TRIGGERED:n`, in the same MySQL transaction |
+| 3 | `ResultWait` with `EXCHANGE_VENUE_ORDER_TIMEOUT`, 30 min |
+| 4 | Kafka `venue-place-order-commands`, key `exchangeId`: the amount to sell and the receive Asset |
+| 5 | The Venue Order is recorded once per reference and a claim is committed |
+| 6 | `GET /api/v3/order` by client order ID (HTTPS) |
+| 8 | `POST /api/v3/order` MARKET with `newClientOrderId`, `FULL` answer (HTTPS) |
+| 10 | `GET /api/v3/myTrades` for the Venue Order's fills and fees, when needed (HTTPS) |
+| 11 | Venue Order `COMPLETED` or `FAILED` and a `VenueOrderSettledEvent` (sold, proceeds, fee, tradable remainder), in the same MySQL transaction |
+| 12 | Kafka `venue-venue-order-status-notifications`, key `exchangeId` |
+| 13 | Temporal signal `venueOrderSettled` with the reference |
+| 15 | Stage `VENUE_ORDER_COMPLETED`; the conversion step says whether to post and whether to re-price |
+| 16 | As in UC-21, reference `exchangeId:VENUE_ORDER_POSTING_TRIGGERED:n` |
+| 17–18 | Run when Venue Order n plus 1 would pass `EXCHANGE_MAX_VENUE_ORDERS`, 5. Step 18: Stage `VENUE_ORDER_FAILED`, logged at ERROR, delayed. `RETRY` places one more Venue Order for the remainder |
 
 ## Narrative
 

@@ -10,103 +10,27 @@ The model is the end state after the 4 Flyway migrations in `venue-service/venue
 
 All three are keyed by the `idempotency_reference` exchange-service sent. None has a foreign key to another; they meet only through the Exchange ID.
 
-```mermaid
-erDiagram
-  DEPOSIT_WATCH ||--|{ DEPOSIT_WATCH_STATUS_HISTORY : "records every status"
-  VENUE_ORDER ||--|{ VENUE_ORDER_STATUS_HISTORY : "records every status"
-  VENUE_WITHDRAWAL ||--|{ VENUE_WITHDRAWAL_STATUS_HISTORY : "records every status"
-
-  DEPOSIT_WATCH {
-    string id PK
-    string public_id UK
-    string exchange_id "Exchange ID, no FK"
-    string idempotency_reference UK "from WatchDepositCommand"
-    string asset
-    string transaction_hash "the sweep's hash"
-    string status "WATCHING, CREDITED or FAILED"
-    datetime requested_at
-    decimal credited_amount
-    datetime credited_at
-    int failed_checks
-    bigint version
-  }
-  DEPOSIT_WATCH_STATUS_HISTORY {
-    string deposit_watch_id PK, FK
-    int position PK
-    string status
-    datetime changed_at
-    string changed_by
-    string reason
-  }
-  VENUE_ORDER {
-    string id PK
-    string public_id UK
-    string exchange_id "Exchange ID, no FK"
-    string idempotency_reference UK "from PlaceVenueOrderCommand"
-    string send_asset
-    decimal amount "in send_asset"
-    string receive_asset
-    string status "PLACE_TRIGGERED, PLACE_COMPLETED or PLACE_FAILED"
-    datetime requested_at
-    datetime claimed_until "ADR-0022 claim"
-    datetime placement_attempted_at
-    string venue_order_reference "Binance order ID"
-    decimal sold "in send_asset"
-    decimal proceeds "in receive_asset"
-    decimal venue_fee "in receive_asset"
-    decimal tradable_remainder "V4, in send_asset"
-    string failure_reason
-    datetime settled_at
-    bigint version
-  }
-  VENUE_ORDER_STATUS_HISTORY {
-    string venue_order_id PK, FK
-    int position PK
-    string status
-    datetime changed_at
-    string changed_by
-    string reason
-  }
-  VENUE_WITHDRAWAL {
-    string id PK
-    string public_id UK "Binance withdrawOrderId"
-    string exchange_id "Exchange ID, no FK"
-    string idempotency_reference UK "from WithdrawCommand"
-    string asset
-    decimal amount
-    string address "Recipient or Refund Address"
-    string status
-    datetime requested_at
-    datetime claimed_until "ADR-0022 claim"
-    datetime send_attempted_at
-    string venue_withdrawal_reference
-    string transaction_hash
-    decimal fee
-    string failure_reason
-    int failed_checks
-    datetime settled_at
-    bigint version
-  }
-  VENUE_WITHDRAWAL_STATUS_HISTORY {
-    string venue_withdrawal_id PK, FK
-    int position PK
-    string status
-    datetime changed_at
-    string changed_by
-    string reason
-  }
-```
+![venue-service tables: DEPOSIT_WATCH, VENUE_ORDER, VENUE_WITHDRAWAL and their status histories](img/info_venue_service.svg)
 
 ## Legend
 
 | Notation | Meaning |
 |---|---|
-| `PK` | Primary key column. Two `PK` lines in one table form a composite key. |
-| `FK` | A foreign key the migration declares. It cascades on delete. |
-| `PK, FK` | Part of the primary key and also a foreign key to the parent. |
-| `UK` | A unique constraint. |
-| Solid line | A declared foreign key. |
-| `\|\|--\|{` | One parent, one or more children. A history always has its first entry. |
+| Card | One table; the header names it, the line under it says what a row is |
+| Key icon | Primary key (bold) or unique key (`UK`) |
+| Coloured `→ TABLE` tag | Foreign key to that table, in that table's colour |
+| `?` after a type | Nullable |
+| Text after `·` | What the column holds, or the migration that added it |
+| "Primary key: parent ID + position" | A composite primary key: the `→` column and `position`, which carries the key icon |
+| Colour | One aggregate: the parent table and its history |
+
+### Relationships
+
+| Parent | Child | Cardinality | Kind |
+|---|---|---|---|
+| `deposit_watch` | `deposit_watch_status_history` | One parent, one or more children: a history always has its first entry | Declared FK, cascades on delete |
+| `venue_order` | `venue_order_status_history` | One parent, one or more children | Declared FK, cascades on delete |
+| `venue_withdrawal` | `venue_withdrawal_status_history` | One parent, one or more children | Declared FK, cascades on delete |
 
 `decimal` is `DECIMAL(38, 18)` (ADR-0013). `datetime` is `TIMESTAMP(6)`. The `status` column on each parent is a copy of its last history entry, kept so the poll jobs can find open rows.
 

@@ -11,52 +11,31 @@
 
 ## 17.1 Decide the review and link a KYC document
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor OP as Operator
-  participant OAPI as Ops Console API
-  participant CMP as Internal Compliance API
-  participant CR as Compliance Review
-  participant AGG as Exchange Aggregate
-  participant AUD as Operator Audit Trail
-  participant OBX as Exchange Outbox
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
+![UC-17: an operator decides the review of a held Exchange and links a KYC document, as 18 numbered steps](img/uc17_review_a_held_exchange.svg)
 
-  Note over WF: DEPOSIT_HELD, Status Verifying, waits for reviewDecided
-  OP->>OAPI: GET /ops/v1/exchanges/exchangeId/compliance-record [HTTP]
-  opt KYC documents received
-    OP->>OAPI: POST /ops/v1/exchanges/exchangeId/kyc-documents, documentReference, reason [HTTP]
-    OAPI->>CMP: POST /internal/v1/compliance-records/exchangeId/kyc-documents [HTTP /internal]
-    CMP->>CR: record the reference, operator, key
-    CMP-->>OAPI: 201 link
-    OAPI->>AUD: LINK_KYC_DOCUMENT action, after the answer
-  end
-  OP->>OAPI: POST /ops/v1/exchanges/exchangeId/review-decision, RELEASE or REFUND, reason, Idempotency-Key [HTTP]
-  OAPI->>CMP: POST /internal/v1/compliance-records/exchangeId/review-decisions [HTTP /internal]
-  CMP->>CR: record outcome, operator, key, once per key
-  CMP-->>OAPI: 201 decision
-  OAPI->>AGG: DEPOSIT_RELEASED or DEPOSIT_REFUSED
-  OAPI->>AUD: RELEASE_FROM_REVIEW or REFUND_FROM_REVIEW action
-  OAPI->>OBX: ReviewSignalEntry, same transaction
-  OAPI-->>OP: 200 Exchange view
-  OBX->>WF: reviewDecided [Temporal signal]
-  WF->>ACT: read the outcome from the Exchange record [Temporal Activity]
-  alt RELEASE
-    WF->>ACT: check the amount against fresh limits, then sweep or Awaiting Approval (UC-06, UC-07) [Temporal Activity]
-  else REFUND
-    WF->>ACT: refund with reason REVIEW_REFUSED (UC-10) [Temporal Activity]
-  end
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `actor` | A persona |
-| `participant` | A component from the [component map](Context-Component-Map) |
-| `[HTTP /internal]` | compliance-service's private-network routes (ADR-0017) |
-| `[Temporal signal]` | Sent by the outbox relay after the transaction commits |
-| Dashed arrow | An answer |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+
+| Step | Detail |
+|---|---|
+| 1 | `GET /ops/v1/exchanges/{exchangeId}/compliance-record` [HTTP] |
+| 2 | `POST /ops/v1/exchanges/{exchangeId}/kyc-documents` with `documentReference` and a reason [HTTP] |
+| 3 | `POST /internal/v1/compliance-records/{exchangeId}/kyc-documents` [HTTP /internal]: compliance-service's private-network route (ADR-0017) |
+| 6 | `LINK_KYC_DOCUMENT` operator action, recorded after compliance-service answers |
+| 7 | `POST /ops/v1/exchanges/{exchangeId}/review-decision`, `RELEASE` or `REFUND`, reason, Idempotency-Key [HTTP] |
+| 8 | `POST /internal/v1/compliance-records/{exchangeId}/review-decisions` [HTTP /internal] (ADR-0017) |
+| 9 | Outcome, operator and key recorded once per key |
+| 11–13 | One transaction: the Stage, the `RELEASE_FROM_REVIEW` or `REFUND_FROM_REVIEW` operator action, and the `ReviewSignalEntry` (ADR-0026) |
+| 15 | [Temporal signal] `reviewDecided`, sent by the outbox relay after the transaction commits |
+| 16–18 | [Temporal Activity] calls |
+| 17 | Check the amount against fresh limits, then sweep or Awaiting Approval (UC-06, UC-07) |
+| 18 | Refund with reason `REVIEW_REFUSED` (UC-10) |
 
 **Narrative.** A held Exchange reads Verifying and its Workflow waits for a review with no timeout. The operator reads the compliance record and may link KYC document references, which compliance-service stores; the document itself is not sent. The review decision is recorded in compliance-service first. Only after its answer does exchange-service change the Exchange. It writes the Stage, the operator action and the Workflow signal in one transaction (ADR-0026). The Workflow then reads the outcome from the Exchange record. A release goes on as after a clear screening. A refund refunds the deposit, reading Failed while it is sent, or waits in Refund Pending with no Refund Address.
 

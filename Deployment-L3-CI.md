@@ -6,56 +6,36 @@ Sources: `.github/workflows/check.yml`, `Makefile`, `bin/check-workers.sh`, `gra
 
 **One shape, two places.** The merge gate (`make check` on the author's laptop or agent worktree) and CI (`make check` on a GitHub-hosted runner) run the same Gradle build with the same containers. This view draws CI; the table after it lists where the gate differs.
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![CI as six layers: people, GitHub, the runner's Gradle build, test JVMs, Testcontainers on the runner's Docker, registries](img/dep_l3_ci.svg)
 
-  DEV(["Maintainer or coding agent<br/>[Persona: employee, agent]"]):::person
-
-  subgraph GHP["GitHub [Provider]"]
-    REPO["crypto-swap main<br/>[Resource: repository branch]"]:::container
-    GHC[("Actions cache<br/>[Store: Gradle User Home, ~/.npm]")]:::store
-    ART[("Artifact reports<br/>[Store: on failure, 7 days]")]:::store
-    subgraph RUNNER["ubuntu-latest runner [Environment: CI]"]
-      GR["Gradle, make check<br/>[Resource: process, at most 4 workers]<br/>Temurin JDK 25, Node from gradle.properties"]:::container
-      TJ["Test JVMs<br/>[Resource: one per test task]<br/>Spring contexts of the 5 services,<br/>WireMock on a dynamic port"]:::container
-      subgraph DOCKER["Docker on the runner [Resource: Testcontainers]"]
-        MY[("mysql 8.4<br/>[Store: one per suite]")]:::store
-        KF[("apache/kafka 4.4.0<br/>[Container: platform, one per suite]")]:::infra
-        TP["temporalio/temporal 1.10.1<br/>[Container: platform, dev server]<br/>exchange-service only"]:::infra
-      end
-    end
-  end
-
-  DH["Docker Hub<br/>[External system: image registry]"]:::external
-  REG["Maven Central, Gradle Plugin Portal,<br/>npm registry, JDK and Node downloads<br/>[External system: registries]"]:::external
-
-  DEV -- "Squash merge [push to main]" --> REPO
-  GR -- "Checkout, started by the push [HTTPS]" --> REPO
-  GR -- "Restore and save [HTTPS]" --> GHC
-  GR -- "Dependencies, toolchains [HTTPS]" --> REG
-  GR -- "Forks" --> TJ
-  TJ -- "Start containers [Docker API]" --> DOCKER
-  DOCKER -- "Pull pinned tags [HTTPS]" --> DH
-  TJ -- "JDBC [random host port]" --> MY
-  TJ -- "Kafka binder [random host port]" --> KF
-  TJ -- "Worker, client [gRPC, random host port]" --> TP
-  GR -- "Upload when the job fails" --> ART
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Outer subgraph | Provider; the runner subgraph is the environment; the inner one is Docker on the runner |
-| Blue | Our code running: the Gradle build and the test JVMs |
-| Amber | Platform container started by a test |
-| Green cylinder | Store |
+| Numbered band | One layer. Read top to bottom: each layer opens connections to the one below it |
+| Box | An element: name, [type: technology], what it holds or does |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the connection |
+| Chips in a box | Parts, or a connection that skips a layer (to the registries, to the Docker API) |
+| Dashed frame in a band | The provider or resource that holds the boxes: GitHub; Testcontainers on the runner's Docker |
+| Layers 3 to 5 | The `ubuntu-latest` runner: the CI environment, inside GitHub the provider |
 | Dashed border | External registry |
-| Arrow | Accesses: from the element that opens the connection to its target |
+| Colour | Blue: our code running, the Gradle build and the test JVMs, and the branch it builds. Green: stores. Purple: platform containers started by a test. Grey: people and registries |
+
+## Connections
+
+Each row is one connection, from the element that opens it to its target.
+
+| From | To | What | Protocol |
+|---|---|---|---|
+| Maintainer or coding agent | crypto-swap `main` | Squash merge | Push to `main` |
+| Gradle, `make check` | crypto-swap `main` | Checkout, started by the push | HTTPS |
+| Gradle, `make check` | Actions cache | Restore and save | HTTPS |
+| Gradle, `make check` | Package registries | Dependencies, toolchains | HTTPS |
+| Gradle, `make check` | Test JVMs | Forks | – |
+| Test JVMs | Docker on the runner | Start containers | Docker API |
+| Docker on the runner | Docker Hub | Pull pinned tags | HTTPS |
+| Test JVMs | mysql 8.4 | JDBC | Random host port |
+| Test JVMs | apache/kafka 4.4.0 | Kafka binder | Random host port |
+| Test JVMs | temporalio/temporal 1.10.1 | Worker, client | gRPC, random host port |
+| Gradle, `make check` | Artifact reports | Upload when the job fails | – |
 
 ## What each service's tests start
 

@@ -4,64 +4,43 @@
 
 venue-service wraps the Venue, Binance in v1, and holds its credentials ([ADR-0001](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0001-own-exchange-and-execution.md), [ADR-0002](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0002-transfer-deposit-to-venue-per-exchange.md)). exchange-service never reaches the Venue itself. Paths below are relative to `venue-service/venue-service/src/main/java/com/cryptoswap/venue/`.
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![venue-service components in five hexagonal layers: callers (exchange-service, Kafka command topics), inbound adapters (Internal Venue API, consumers and poll jobs), domain (Deposit Watch, Venue Order Executor, Withdrawal Executor), outbound adapters (Binance Adapter, Venue Outbox), dependencies (Binance, the venue_service database, Kafka status topics)](img/ctx_l3_venue_service.svg)
 
-  EX["exchange-service<br/>[Container: Spring Boot]<br/>Estimator, Exchange Workflow"]:::container
-  KIN[("venue command topics<br/>[Topic: Kafka]<br/>venue-watch-deposit-commands, venue-place-order-commands, venue-withdraw-commands")]:::store
-  KOUT[("venue status topics<br/>[Topic: Kafka]<br/>venue-deposit-watch-status-notifications, venue-venue-order-status-notifications, venue-withdrawal-status-notifications")]:::store
-  BN["Binance<br/>[External system: Venue]<br/>Prices, Venue Orders, withdrawals"]:::external
-
-  subgraph VES["venue-service [Container: Spring Boot]"]
-    V1["Internal Venue API<br/>[Component: REST controller]<br/>Venue terms, funding addresses"]:::component
-    V2["Deposit Watch<br/>[Component: domain + job]<br/>Watches the Venue for a swept deposit to be credited"]:::component
-    V3["Venue Order Executor<br/>[Component: domain + consumer]<br/>Places and follows Venue Orders under a claim"]:::component
-    V4["Withdrawal Executor<br/>[Component: domain + consumer + job]<br/>Withdraws to the Recipient Address, follows to confirmation"]:::component
-    V5["Binance Adapter<br/>[Component: HTTP client]<br/>Binance REST calls"]:::component
-    V6["Venue Outbox<br/>[Component: transactional outbox]<br/>Publishes settled events"]:::component
-  end
-
-  DBV[("venue_service<br/>[Store: MySQL]<br/>Deposit watches, Venue Orders, withdrawals and claims")]:::store
-
-  V1 -- "Venue terms: price, limits, fees, network fee; funding address [HTTP /internal]" --> EX
-  V5 -- "Prices, limits, fees; deposit address" --> V1
-  EX -- "WatchDepositCommand, PlaceVenueOrderCommand, WithdrawCommand [Kafka]" --> KIN
-  KIN -- "WatchDepositCommand [Kafka]" --> V2
-  KIN -- "PlaceVenueOrderCommand [Kafka]" --> V3
-  KIN -- "WithdrawCommand [Kafka]" --> V4
-  V5 -- "Deposit history" --> V2
-  V3 -- "Venue Order under a committed claim" --> V5
-  V5 -- "Fills, Venue fee, Venue Order reference" --> V3
-  V4 -- "Withdrawal under a committed claim" --> V5
-  V5 -- "Withdrawal status, transaction hash, fee" --> V4
-  V5 <-- "Signed requests / prices, Venue Order fills, deposit history, withdrawal status [HTTPS]" --> BN
-  V2 -- "Deposit credited" --> V6
-  V3 -- "Venue Order settled" --> V6
-  V4 -- "Withdrawal settled" --> V6
-  V6 -- "DepositCreditedEvent, VenueOrderSettledEvent, WithdrawalSettledEvent [Kafka]" --> KOUT
-  KOUT -- "Credits, fills, withdrawals [Kafka]" --> EX
-  V2 --- DBV
-  V3 --- DBV
-  V4 --- DBV
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Rectangle, teal | Component of venue-service |
-| Rectangle, blue | Neighbouring container we build |
-| Cylinder, green | Kafka topics, or the service's own database (undirected line: only this service touches it) |
-| Rectangle, dashed border | External system |
-| Box titled `venue-service [Container]` | The container; nesting means *contains* |
-| Solid arrow | Data flow, pointing the way the data moves; a read is drawn from the element that answers |
-| Two-headed arrow | Both directions; the label reads `out / in` from the left-hand element |
-| `[HTTP /internal]` | Synchronous call under `/internal/v1/**` ([ADR-0017](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0017-internal-routes-behind-the-network.md)) |
-| `[Kafka]` | Asynchronous event; venue-service publishes only through its outbox ([ADR-0014](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0014-kafka-for-asynchronous-communication.md)). Topic names take the optional `RESOURCE_NAME_PREFIX`. |
+| Numbered band | One layer. Read top to bottom: each layer uses the one below it |
+| Box | An element: name, [type: technology], what it does |
+| Box directly under another | The lower box is what the upper one uses |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | Parts, routes or topics the element holds |
+| Dashed border | Outside the system |
+| Colour | Blue: ours, applications. Purple: platform. Green: money movers. Amber: books and checks. Teal: front door. Grey: people and vendors |
+| Box in the middle layers | A component of venue-service; the type line starts with its ID (V1–V6) from [component-map.md](Context-Component-Map). The Consumers and poll jobs box is not a component: it is the consumer and job parts of V2, V3 and V4, drawn in the inbound layer where their packages (`application/stream`, `application/job`) sit |
+| Kafka at the top and at the bottom | The topics the service reads sit with the callers; the topics it writes, which exchange-service reads, sit with the dependencies |
+| Database box | The service's own database: only this service touches it |
+| `HTTP /internal` | Synchronous call under `/internal/v1/**` ([ADR-0017](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0017-internal-routes-behind-the-network.md)) |
+| `Kafka` | Asynchronous event; venue-service publishes only through its outbox ([ADR-0014](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0014-kafka-for-asynchronous-communication.md)). Topic names take the optional `RESOURCE_NAME_PREFIX`. |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | V1 Internal Venue API → exchange-service | Venue terms: price, limits, fees, network fee; funding address. exchange-service asks; the data moves from V1 | HTTP `/internal` |
+| 2 | V5 Binance Adapter → V1 | Prices, limits, fees; deposit address | in process |
+| 3 | exchange-service → venue command topics | `WatchDepositCommand`, `PlaceVenueOrderCommand`, `WithdrawCommand` on `venue-watch-deposit-commands`, `venue-place-order-commands`, `venue-withdraw-commands` | Kafka |
+| 4 | Command topics → V2 Deposit Watch | `WatchDepositCommand` | Kafka |
+| 5 | Command topics → V3 Venue Order Executor | `PlaceVenueOrderCommand` | Kafka |
+| 6 | Command topics → V4 Withdrawal Executor | `WithdrawCommand` | Kafka |
+| 7 | V5 → V2 | Deposit history | in process |
+| 8 | V3 → V5 | Venue Order under a committed claim | in process |
+| 9 | V5 → V3 | Fills, Venue fee, Venue Order reference | in process |
+| 10 | V4 → V5 | Withdrawal under a committed claim | in process |
+| 11 | V5 → V4 | Withdrawal status, transaction hash, fee | in process |
+| 12 | V5 ↔ Binance | Out: signed requests. Back: prices, Venue Order fills, deposit history, withdrawal status | HTTPS |
+| 13 | V2 → V6 Venue Outbox | Deposit credited | in process |
+| 14 | V3 → V6 | Venue Order settled | in process |
+| 15 | V4 → V6 | Withdrawal settled | in process |
+| 16 | V6 → venue status topics | `DepositCreditedEvent`, `VenueOrderSettledEvent`, `WithdrawalSettledEvent` on `venue-deposit-watch-status-notifications`, `venue-venue-order-status-notifications`, `venue-withdrawal-status-notifications` | Kafka |
+| 17 | Status topics → exchange-service | Credits, fills, withdrawals | Kafka |
+| 18 | V2, V3, V4 — venue_service | Deposit watches, Venue Orders, withdrawals and claims | MySQL |
 
 ## Narrative
 

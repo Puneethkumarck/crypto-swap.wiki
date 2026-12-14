@@ -4,25 +4,25 @@ The element types the views of crypto-swap use, and how they relate. Every view 
 
 ## Shared styles
 
-All diagrams paste these `classDef` lines. Colour is always backed by a second cue: the `[Type]` line in the card, the box shape or a dashed border.
+Every diagram is an SVG with icons, built from a spec in [diagrams/](Diagrams); the guide there holds the layouts, colours, icons and the standard legends. Diagrams draw no arrows between elements. Order and dependency are carried by position instead:
 
-| Class | Fill / border | Used for | Second cue |
-|---|---|---|---|
-| `person` | grey, solid | Persona | Stadium shape, `[Persona]` |
-| `external` | darker grey, dashed | External system | Dashed border, `[External system]` |
-| `container` | blue | Container | `[Container: technology]` |
-| `component` | teal | Component | `[Component: technology]` |
-| `store` | green | Database or topic | Cylinder shape, `[Store]` or `[Topic]` |
-| `infra` | amber | Platform runtime (Kafka, Temporal, ingress) | `[Container: platform]` |
+- **Layers (Stack).** Numbered layers run top to bottom, and each layer uses the one below it. A box directly under another is what that box uses. A strip between two layers names how the upper reaches the lower: the transport and the route.
+- **Steps (Seq).** Participants stand in layer bands in a fixed left-to-right order: People, website, exchange-service, Platform, domain services, Vendors. A step is a numbered bar from the caller to the callee; a dashed bar is a reply.
+- **Lanes (Board).** Rows are lanes; numbered cards run left to right in time order.
+- **Tables.** An entity card per table; a foreign key is a tag in the colour of the table it points at.
 
-```
-classDef person fill:#e5e7eb,stroke:#374151
-classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-classDef container fill:#bfdbfe,stroke:#1e3a8a
-classDef component fill:#ccfbf1,stroke:#115e59
-classDef store fill:#bbf7d0,stroke:#166534
-classDef infra fill:#fde68a,stroke:#92400e
-```
+Colour is always backed by a second cue: a `[Type]` line, a kind label on the card, an icon, or a dashed border for anything outside the system.
+
+| Colour | Used for |
+|---|---|
+| Grey | People, vendors and other external systems (dashed border) |
+| Teal | Ingress, the front door |
+| Blue | website, exchange-service, system actions |
+| Purple | Platform: Temporal, Kafka; links to other processes |
+| Green | custody-service, venue-service (money movers); data elements |
+| Amber | ledger-service, compliance-service (books and checks) |
+| Red | Rules, refusals, failures |
+| Yellow | Human actions |
 
 ## Functional viewpoint
 
@@ -36,25 +36,7 @@ classDef infra fill:#fde68a,stroke:#92400e
 | Constraint | A condition that changes the flow | Drift over 2% against the Guest |
 | Connection point | Where a process hands data to, or takes data from, another process | "to Refund a deposit" |
 
-Functional diagrams use the sticky-note classes from the skill's notation, plus a connection point:
-
-```
-classDef actor fill:#fff,stroke:#333,stroke-width:2px
-classDef manual fill:#fde68a,stroke:#92400e
-classDef auto fill:#bfdbfe,stroke:#1e40af
-classDef data fill:#bbf7d0,stroke:#166534
-classDef constraint fill:#fecaca,stroke:#991b1b,stroke-dasharray:4
-classDef connect fill:#e9d5ff,stroke:#6b21a8
-```
-
-| Class | Shape | Meaning |
-|---|---|---|
-| `actor` | Stadium | Persona |
-| `manual` | Rectangle, yellow | User action |
-| `auto` | Rectangle, blue | System action |
-| `data` | Parallelogram, green | Data element |
-| `constraint` | Dashed red | Constraint |
-| `connect` | Hexagon, purple | Connection point to another process |
+Functional diagrams are Boards: a lane for the persona (yellow cards), the system (blue), data (green) and rules (red). A purple `next` card is a connection point to another process. Configuration and constraints are unnumbered cards beside the step they apply to.
 
 Personas in the model: **Guest**, **Delegate** (planned, ADR-0006), **Operator**, and **Sender**, the unknown sender of an Unassigned deposit, who is not a Guest of any Exchange.
 
@@ -66,11 +48,11 @@ Personas in the model: **Guest**, **Delegate** (planned, ADR-0006), **Operator**
 | External system | A separate party that exchanges data with crypto-swap | BitGo, Binance, Didit, Postmark, blockchain networks |
 | Container | A deployable runtime or a store owned by one service | exchange-service, Kafka, exchange_service database |
 | Component | A module inside a container with one responsibility | Exchange Workflow, Deposit Address Pool |
-| Data flow | An arrow in the direction data moves, labelled with the data | `Deposit notification` |
+| Data flow | A dependency between two elements: a box above what it uses, with the transport on the strip between their layers and the data in the table under the diagram | `Deposit notification` |
 
-| Browser storage | Data kept only in the Guest's browser, drawn as a `store` | The action secret in local storage (ADR-0009) |
+| Browser storage | Data kept only in the Guest's browser, drawn as a box with the database icon | The action secret in local storage (ADR-0009) |
 
-Relationship between levels: *contains*. Arrow direction: at levels 1 and 3 an arrow points the way the data moves, so a read is drawn from the service that answers. At level 2 a synchronous `[HTTP /internal]` arrow is drawn from the caller and its label names what comes back. Transport on a flow: `HTTP` (synchronous; `/v1/guest`, `/ops/v1`, `/internal/v1` or a vendor API), `Kafka` (asynchronous, through the publisher's outbox) or `Temporal` (Workflow start, signal or Activity).
+Relationship between levels: *contains*. At every level the caller sits above what it calls, so the layer order shows who starts an interaction. The numbered table under each diagram names what flows each way. Transport on a flow: `HTTP` (synchronous; `/v1/guest`, `/ops/v1`, `/internal/v1` or a vendor API), `Kafka` (asynchronous, through the publisher's outbox) or `Temporal` (Workflow start, signal or Activity).
 
 ## Information viewpoint
 
@@ -87,7 +69,7 @@ Relationship between levels: *contains*. Arrow direction: at levels 1 and 3 an a
 |---|---|
 | Lane | One persona, one context component or one external system |
 | Activity, decision, data store | Steps inside a lane |
-| Message (sequence diagram) | A call, event or signal between lanes, labelled with the data and its transport |
+| Step (sequence diagram) | A call, event or signal between lanes, drawn as a numbered bar; its transport and detail are in the step table under the diagram |
 
 ## Concurrency viewpoint
 
@@ -112,7 +94,7 @@ Relationship between levels: *contains*. Arrow direction: at levels 1 and 3 an a
 |---|---|
 | Infrastructure resource | A provider, a container image or a process on a host |
 | Environment | From the development viewpoint |
-| Accesses | An arrow from the element that opens the connection to its target |
+| Accesses | The element that opens the connection sits above its target; the strip between them names the port or protocol |
 
 ---
 _Generated from [`docs/architecture`](https://github.com/Puneethkumarck/crypto-swap/tree/main/docs/architecture) in the repository, which is the source of truth. Edit there, not here._

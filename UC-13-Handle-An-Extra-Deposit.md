@@ -11,58 +11,47 @@
 
 ## 13.1 Open, post and return an extra deposit
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor OP as Operator
-  participant TRK as Deposit Tracker
-  participant RC as Result Consumers
-  participant AGG as Exchange Aggregate
-  participant OBX as Exchange Outbox
-  participant XWF as Extra Deposit Workflow
-  participant ACT as Workflow Activities
-  participant LED as Posting Consumer
-  participant OAPI as Ops Console API
-  participant CMP as Internal Compliance API
-  participant TX as Transfer Executor
-  participant POOL as Deposit Address Pool
+![UC-13.1: an extra deposit is opened, posted, returned and closed, as 23 numbered steps](img/uc13_handle_an_extra_deposit.svg)
 
-  TRK->>RC: DepositNotification, another Asset or a second transfer [Kafka custody.deposit-notifications.v1]
-  RC->>AGG: open the record, kind IRREGULAR, Exchange Stage unchanged
-  RC->>OBX: ExtraDepositSignalEntry, same transaction
-  OBX->>XWF: signal-with-start changed, ID extra-deposit-exchangeId-12hex [Temporal]
-  Note over AGG: Exchange reads Verifying, verifyingReason IRREGULAR_DEPOSIT
-  XWF->>ACT: next step, once confirmed [Temporal Activity]
-  ACT->>LED: PostingRequestedEvent CUSTODY to OWED_TO_GUESTS, ref exchangeId:Xhash:DEPOSIT:1 [Kafka ledger-posting-requests]
-  LED->>RC: PostingProcessedEvent [Kafka ledger-posting-results]
-  RC->>XWF: postingResult, routed by the :X segment [Temporal signal]
-  XWF->>ACT: applyPosting, record posted [Temporal Activity]
-  OP->>OAPI: POST /ops/v1/exchanges/id/extra-deposits/depositId/return, address, reason [HTTP]
-  OAPI->>CMP: screen destination, ref exchangeId:RETURN_DESTINATION:X [HTTP /internal]
-  OAPI->>OBX: order, RETURN_EXTRA_DEPOSIT action, signal entry, one transaction
-  OBX->>XWF: changed [Temporal signal]
-  XWF->>ACT: next step [Temporal Activity]
-  ACT->>TX: RequestTransferCommand RETURN_DEPOSIT, ref exchangeId:Xhash:RETURN:1 [Kafka custody.transfer-requests.v1]
-  TX->>RC: TransferSettledEvent [Kafka custody.transfer-results.v1]
-  RC->>XWF: transferResult [Temporal signal]
-  XWF->>ACT: applyTransfer, request ref exchangeId:Xhash:RETURNED:1 [Temporal Activity]
-  ACT->>LED: PostingRequestedEvent OWED_TO_GUESTS to CUSTODY and NETWORK_FEES [Kafka ledger-posting-requests]
-  LED->>RC: PostingProcessedEvent [Kafka ledger-posting-results]
-  RC->>XWF: postingResult [Temporal signal]
-  XWF->>ACT: close the record, Verifying lifts [Temporal Activity]
-  opt last record closed, address held past the cooldown
-    ACT->>POOL: ReleaseDepositAddressCommand, once [Kafka custody.deposit-address-releases.v1]
-  end
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `participant` | A component from the [component map](Context-Component-Map) |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Shortened lane names | Ops Console: Ops Console API. Extra Deposit: Extra Deposit Workflow. Address Pool: Deposit Address Pool. Compliance API: Internal Compliance API |
+| signal-with-start | Starts the Workflow if it is not running, then delivers the signal (reuse policy: a new run only after a failed one) |
+| `Xhash` | `X` plus the first 10 hex of the SHA-256 of the transfer ID; results with it go to this Workflow, not the Exchange's |
 | `ACCOUNT_A to ACCOUNT_B` in a Posting | Debit the first account, credit the second |
-| `[Temporal]` signal-with-start | Starts the Workflow if it is not running, then delivers the signal (reuse policy: a new run only after a failed one) |
-| `Xhash` | `X` plus the first 10 hex of the SHA-256 of the transfer ID; it routes results to this Workflow, not the Exchange's |
-| `[Kafka topic]` | Event written through the sender's outbox |
-| `opt` | Runs only when its condition holds |
+| Kafka topic in a step | Event written through the sender's outbox |
+
+| Step | Detail |
+|---|---|
+| 1 | Kafka `custody.deposit-notifications.v1`: another Asset, or a second transfer |
+| 2 | Kind `IRREGULAR`; the Exchange's Stage is unchanged |
+| 3 | `ExtraDepositSignalEntry` in the same transaction |
+| 4 | Temporal signal-with-start `changed`, Workflow ID `extra-deposit-exchangeId-12hex` |
+| 5 | Temporal Activity, once the deposit is confirmed |
+| 6 | Kafka `ledger-posting-requests`: `CUSTODY to OWED_TO_GUESTS`, reference `exchangeId:Xhash:DEPOSIT:1` |
+| 7 | Kafka `ledger-posting-results` |
+| 8 | Temporal signal, routed by the `:X` segment |
+| 9 | Temporal Activity |
+| 10 | `POST /ops/v1/exchanges/{id}/extra-deposits/{depositId}/return` with address and reason (HTTP) |
+| 11 | Reference `exchangeId:RETURN_DESTINATION:X` (HTTP /internal) |
+| 12 | The order, the `RETURN_EXTRA_DEPOSIT` action and the signal entry in one transaction |
+| 13 | Temporal signal |
+| 14 | Temporal Activity |
+| 15 | Kafka `custody.transfer-requests.v1`, reference `exchangeId:Xhash:RETURN:1` |
+| 16 | Kafka `custody.transfer-results.v1` |
+| 17 | Temporal signal |
+| 18 | Temporal Activity; requests reference `exchangeId:Xhash:RETURNED:1` |
+| 19 | Kafka `ledger-posting-requests`: `OWED_TO_GUESTS to CUSTODY and NETWORK_FEES` |
+| 20 | Kafka `ledger-posting-results` |
+| 21 | Temporal signal |
+| 22 | Temporal Activity |
+| 23 | Kafka `custody.deposit-address-releases.v1` |
 
 **Narrative.** The deposit consumer opens one record per transfer, in the same transaction as an outbox entry. The outbox relay signal-with-starts the record's own Workflow, so the record always gets one. The Exchange's Stage does not change, but while an `IRREGULAR` record is open the Exchange reads Verifying. Once confirmed, the deposit is posted as owed to the Guest. An operator returns it to an address the operator gives. The address is validated by custody-service and screened before anything is recorded. For BTC and ETH the fee estimate is read in the request and the amount less the fee is sent. The return is posted and the record closes. If the Exchange's cooldown already passed while the record held the address, the last record to close releases it.
 

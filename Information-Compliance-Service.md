@@ -4,67 +4,29 @@
 
 The model is the end state after the 6 Flyway migrations in `compliance-service/compliance-service/src/main/resources/db/migration/`. Store: `compliance_service` [Store: MySQL], owned by compliance-service only. It has 4 domain tables. Each is a record that is written once and never updated. None declares a foreign key: the tables meet only through the Exchange ID and the screening references.
 
-```mermaid
-erDiagram
-  DEPOSIT_SCREENING |o..o{ REVIEW_DECISION : "reference = deposit_reference, no FK"
-  DEPOSIT_SCREENING }o..o{ ADDRESS_SCREENING : "same exchange_id, no FK"
-  REVIEW_DECISION }o..o{ KYC_DOCUMENT : "same exchange_id, no FK"
-
-  ADDRESS_SCREENING {
-    string id PK
-    string public_id UK
-    string exchange_id "Exchange ID, nullable since V6"
-    string unassigned_deposit_id "V6, nullable, exactly one subject set"
-    string reference "V5, nullable, indexed not unique"
-    string asset
-    string address "binary collation"
-    string result "CLEAR, FLAGGED or UNAVAILABLE"
-    string decision "PROCEED, HOLD or REFUSE"
-    datetime screened_at
-  }
-  DEPOSIT_SCREENING {
-    string id PK
-    string public_id UK
-    string exchange_id "Exchange ID"
-    string reference UK "idempotency reference"
-    string asset
-    string deposit_address
-    string transaction_hash
-    decimal amount
-    string result "CLEAR, FLAGGED or UNAVAILABLE"
-    string decision "PROCEED, HOLD or REFUSE"
-    datetime screened_at
-  }
-  REVIEW_DECISION {
-    string id PK
-    string public_id UK
-    string exchange_id UK "unique with idempotency_key"
-    string idempotency_key UK "operator's key"
-    string outcome "RELEASE, REFUND or KEEP"
-    string deposit_reference "V4, screening reference of the deposit decided"
-    string operator
-    datetime decided_at
-  }
-  KYC_DOCUMENT {
-    string id PK
-    string public_id UK
-    string exchange_id UK "unique with idempotency_key"
-    string idempotency_key UK
-    string document_reference "where the document is kept"
-    string operator
-    datetime linked_at
-  }
-```
+![compliance-service tables: DEPOSIT_SCREENING, ADDRESS_SCREENING, REVIEW_DECISION, KYC_DOCUMENT](img/info_compliance_service.svg)
 
 ## Legend
 
 | Notation | Meaning |
 |---|---|
-| `PK` | Primary key column. |
-| `UK` | Part of a unique constraint. The comment names the other column of a composite one. |
-| Dashed line | A match by value. compliance-service declares no foreign keys. |
-| `\|o..o{` | Zero or one on the left, zero or more on the right. |
-| `}o..o{` | Many to many through a shared value. |
+| Card | One table; the header names it, the line under it says what a row is |
+| Key icon | Primary key (bold) or unique key (`UK`) |
+| Coloured `→ TABLE` tag | Foreign key to that table, in that table's colour |
+| `?` after a type | Nullable |
+| `UK` with "with `column`" | Part of a composite unique constraint with the named column |
+| Text after `·` | What the column holds, or the migration that added it |
+| Colour | Amber: screenings. Yellow: operator records |
+
+### Relationships
+
+compliance-service declares no foreign keys. Every link is a match by value.
+
+| From | To | Cardinality | Match |
+|---|---|---|---|
+| `deposit_screening` | `review_decision` | Zero or one screening, zero or more decisions | `reference` = `deposit_reference`, no FK |
+| `deposit_screening` | `address_screening` | Many to many | Same `exchange_id`, no FK |
+| `review_decision` | `kyc_document` | Many to many | Same `exchange_id`, no FK |
 
 `decimal` is `DECIMAL(38, 18)` (ADR-0013). `datetime` is `DATETIME(6)`. Addresses, hashes, references, keys and operator names use the binary collation `utf8mb4_0900_bin`, because Bitcoin's Base58 addresses are case-sensitive.
 

@@ -6,60 +6,34 @@
 
 ## Level 2
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![P7 Deposit Address pool as numbered steps in five lanes: exchange-service, custody-service, tables, Kafka, BitGo](img/conc_deposit_address_pool.svg)
 
-  subgraph EXC["exchange-service [Container: Spring Boot]"]
-    CRT["Creation request<br/>[Processing unit: HTTP request]<br/>Service Clients, read timeout 5 s"]:::component
-    CDA["Cooldown Activity<br/>[Processing unit: Temporal Activity]<br/>Records releasedAt, publishes release"]:::component
-    TOUT[("exchange_outbox_record<br/>[Store: table]")]:::store
-  end
-
-  KREL[("custody.deposit-address-releases.v1<br/>[Topic]")]:::store
-  KRELD[("custody.deposit-address-releases.v1-dlq<br/>[Topic]")]:::store
-
-  subgraph CUC["custody-service [Container: Spring Boot]"]
-    RSV["Reservation<br/>[Processing unit: HTTP request]<br/>Internal Custody API, Deposit Address Pool"]:::component
-    REL["Release consumer<br/>[Processing unit: Kafka consumer group custody-service]"]:::component
-    DEP["Webhook delivery<br/>[Processing unit: HTTP request]<br/>Deposit Tracker, see P2"]:::component
-    GAU["Pool gauges and low-level alert<br/>[Processing unit: metrics scrape, after each assignment]"]:::component
-    TPOOL[("deposit_address_pool<br/>[Store: table, one row per Asset, pessimistic write lock]")]:::store
-    TDA[("deposit_address<br/>[Store: table, claimed_until, optimistic version]")]:::store
-  end
-
-  BG["BitGo<br/>[External system]"]:::external
-  P1["P1 Guest and operator requests<br/>[Data pipeline]"]:::container
-
-  P1 -- "Create" --> CRT
-  CRT -- "PUT deposit-address for Exchange ID [HTTP]" --> RSV
-  RSV -- "Lock Asset row" --> TPOOL
-  RSV -- "Assign free, claim abandoned, or reserve new slot" --> TDA
-  RSV -- "Issue new address, outside the transaction [HTTPS]" --> BG
-  RSV -- "Fill in the address" --> TDA
-  CDA -- "ReleaseDepositAddressCommand, same transaction" --> TOUT
-  TOUT -- "Key: Exchange ID [Kafka]" --> KREL
-  KREL -- "Release" --> REL
-  REL -- "Lock Asset row" --> TPOOL
-  REL -- "Free the slot the Exchange holds" --> TDA
-  REL -- "After 3 attempts [Kafka]" --> KRELD
-  DEP -- "Lock Asset rows" --> TPOOL
-  DEP -- "Read the holder" --> TDA
-  GAU -- "Count slots" --> TDA
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Teal rectangle, `[Processing unit: ...]` | Something triggered on its own |
-| Green cylinder | Data collection: `[Store: table]` or `[Topic]` |
-| Dashed border | External system |
-| Blue rectangle | Another pipeline |
-| Edge label | The data element, and the transport when it leaves the container |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| Lane colour | Blue: exchange-service. Green: custody- and venue-service, and tables. Amber: ledger- and compliance-service. Purple: Kafka, Temporal and other pipelines. Grey: vendors. Yellow: people |
+| `DEAD LETTER` card | Where a record goes once its retries are spent; it is off the main path |
+| Unnumbered card in a service lane | Another processing unit that touches the same rows at any time, alongside the numbered steps |
+| Containers | exchange-service and custody-service are Spring Boot containers |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | P1 Guest and operator requests → Creation request (HTTP request; Service Clients, read timeout 5 s) | Create | in exchange-service |
+| 2 | Creation request → Reservation (HTTP request; Internal Custody API, Deposit Address Pool) | `PUT` deposit-address for Exchange ID | HTTP |
+| 3 | Reservation → `deposit_address_pool` (one row per Asset, pessimistic write lock), then `deposit_address` (`claimed_until`, optimistic version) | Lock the Asset row; assign a free slot, claim an abandoned one, or reserve a new slot | MySQL |
+| 4 | Reservation → BitGo | Issue a new address, outside the transaction | HTTPS |
+| 5 | Reservation → `deposit_address` | Fill in the address | MySQL |
+| 6 | Cooldown Activity (Temporal Activity) | Records `releasedAt`, publishes the release | in exchange-service |
+| 7 | Cooldown Activity → `exchange_outbox_record` | `ReleaseDepositAddressCommand`, same transaction | MySQL |
+| 8 | `exchange_outbox_record` → `custody.deposit-address-releases.v1` | Release, key: Exchange ID | Kafka |
+| 9 | `custody.deposit-address-releases.v1` → Release consumer (consumer group `custody-service`) | Release | Kafka |
+| 10 | Release consumer → `deposit_address_pool`, `deposit_address` | Lock the Asset row; free the slot the Exchange holds | MySQL |
+| 11 | Release consumer → `custody.deposit-address-releases.v1-dlq` | After 3 attempts | Kafka |
+| – | Webhook delivery (HTTP request; Deposit Tracker, see P2) → `deposit_address_pool`, `deposit_address` | Lock the Asset rows; read the holder | MySQL |
+| – | Pool gauges and low-level alert (metrics scrape, after each assignment) → `deposit_address` | Count slots | MySQL |
 
 ## Six questions
 

@@ -13,96 +13,69 @@
 
 ## Sequence 1: the sweep is requested and sent
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant VAPI as Internal Venue API
-  participant OUT as Exchange Outbox
-  participant TX as Transfer Executor
-  participant COUT as Custody Outbox
-  participant WR as BitGo Webhook Receiver
-  participant DT as Deposit Tracker
-  participant RC as Result Consumers
-  participant BG as BitGo
-  participant BN as Binance
-
-  WF->>ACT: requestSweep [Temporal Activity, at most 10 attempts]
-  ACT->>VAPI: GET /internal/v1/funding-addresses asset [HTTP]
-  VAPI->>BN: GET /sapi/v1/capital/deposit/address [HTTPS]
-  VAPI-->>ACT: FundingAddressResponse, fresh on every call
-  ACT->>OUT: Stage SWEEP_TRIGGERED, Status Exchanging, RequestTransferCommand SWEEP_TO_VENUE reference exchangeId:SWEEP_TRIGGERED [outbox row, same MySQL transaction]
-  ACT-->>WF: ResultWait with EXCHANGE_SWEEP_TIMEOUT, 2 h
-  OUT-->>TX: RequestTransferCommand key exchangeId [Kafka custody.transfer-requests.v1]
-  TX->>TX: record the transfer once per reference, commit a claim claimed_until now plus 30 s
-  opt a send was attempted by an earlier delivery
-    TX->>BG: GET /api/v2/:coin/wallet/:walletId/transfer/sequenceId/:sequenceId [HTTPS]
-    Note over TX,BG: Found: settle from it, no second send.<br/>Not found: send as below.
-  end
-  TX->>TX: validate the destination, commit send_attempted_at
-  TX->>BG: POST /api/v2/:coin/wallet/:walletId/sendcoins, sequenceId is the transfer's public ID [HTTPS]
-  alt BitGo accepts
-    BG-->>TX: send accepted, transfer recorded ACCEPTED, no result yet
-    BG->>WR: POST /webhooks/bitgo/transfers for the send once it confirms on chain [HTTPS]
-    WR->>DT: receive, signature checked
-    DT->>BG: GET /api/v2/:coin/wallet/:walletId/transfer/:transferId, a send out of our wallet [HTTPS]
-    DT->>TX: TransferConfirmationService matches the send by sequenceId
-    TX->>COUT: transfer COMPLETED, TransferSettledEvent hash and fee [same MySQL transaction]
-  else BitGo refuses or moves no coins
-    BG-->>TX: refusal
-    TX->>COUT: TransferSettledEvent FAILED with the reason [same MySQL transaction]
-  end
-  COUT-->>RC: TransferSettledEvent key exchangeId [Kafka custody.transfer-results.v1]
-  RC-->>WF: signal transferSettled reference and outcome [Temporal]
-  WF->>ACT: applySweep
-  ACT->>ACT: Stage SWEEP_COMPLETED, or SWEEP_FAILED for an operator on FAILED
-```
-
-## Sequence 2: the Venue credits the sweep and the Ledger records it
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant OUT as Exchange Outbox
-  participant DW as Deposit Watch
-  participant VOUT as Venue Outbox
-  participant RC as Result Consumers
-  participant BN as Binance
-
-  WF->>ACT: requestVenueCredit [Temporal Activity]
-  ACT->>OUT: Stage VENUE_CREDIT_TRIGGERED, WatchDepositCommand reference exchangeId:VENUE_CREDIT_TRIGGERED, transaction hash, Asset [outbox row]
-  ACT-->>WF: ResultWait with EXCHANGE_VENUE_CREDIT_TIMEOUT, 2 h
-  OUT-->>DW: WatchDepositCommand key exchangeId [Kafka venue-watch-deposit-commands]
-  DW->>DW: start one watch per reference
-  loop DepositCreditPollJob every 30 s, a page of open watches
-    DW->>BN: GET /sapi/v1/capital/deposit/hisrec by transaction hash [HTTPS]
-    BN-->>DW: pending, or credited with the amount
-  end
-  DW->>VOUT: watch CREDITED, DepositCreditedEvent [same MySQL transaction]
-  VOUT-->>RC: DepositCreditedEvent key exchangeId [Kafka venue-deposit-watch-status-notifications]
-  RC-->>WF: signal venueCredited reference [Temporal]
-  WF->>ACT: applyVenueCredit
-  ACT->>ACT: Stage VENUE_CREDIT_COMPLETED
-  WF->>ACT: requestSweepPosting, VENUE debit and CUSTODY credit plus the network fee, as in UC-21
-  Note over WF,ACT: Posted: SWEEP_POSTING_COMPLETED, and Venue Order 1 is requested (UC-08).
-  opt a wait passes its timeout, sweep 2 h, credit 2 h or Posting 30 min
-    WF->>ACT: sweepTimedOut, venueCreditTimedOut or sweepPostingTimedOut
-    ACT->>ACT: Stage SWEEP_FAILED, VENUE_CREDIT_FAILED or SWEEP_POSTING_FAILED, delayed
-    Note over WF: Waits with no timeout for the late result or an operator's recoveryOrdered signal.
-  end
-```
+![UC-07 sequence 1: the sweep is requested and sent, as 23 numbered steps](img/uc07_sweep_to_the_venue_1.svg)
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: Temporal Activity, HTTP request or in-process call |
-| `-->>` | Reply, or an asynchronous message: a Kafka event or a Temporal signal |
-| `[Kafka topic]` | Written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014). venue-service topics may carry a `RESOURCE_NAME_PREFIX`. |
-| `[outbox row]` | Written in the same MySQL transaction as the Stage change (ADR-0024) |
-| Claim | `claimed_until`, committed before the vendor call so a second delivery sends nothing (ADR-0022) |
-| `:coin`, `:walletId`, `:transferId`, `:sequenceId` | Path placeholders; Mermaid text cannot hold braces |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Dashed bar from an outbox or the Result Consumers | An asynchronous message: a Kafka event, written through the publisher's transactional outbox and keyed by the Exchange ID (ADR-0014), or a Temporal signal. venue-service topics may carry a `RESOURCE_NAME_PREFIX` |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity, at most 10 attempts |
+| 2 | `GET /internal/v1/funding-addresses` with the Asset, over HTTP to the Internal Venue API |
+| 3 | `GET /sapi/v1/capital/deposit/address` over HTTPS |
+| 4 | `FundingAddressResponse`, fresh on every call |
+| 5 | Stage `SWEEP_TRIGGERED`, Status Exchanging, and a `RequestTransferCommand` `SWEEP_TO_VENUE` with reference `exchangeId:SWEEP_TRIGGERED`, as an outbox row in the same MySQL transaction as the Stage change (ADR-0024) |
+| 6 | `ResultWait` with `EXCHANGE_SWEEP_TIMEOUT`, 2 h |
+| 7 | Kafka `custody.transfer-requests.v1`, key exchangeId |
+| 8 | The transfer is recorded once per reference and a claim committed, `claimed_until` now plus 30 s. The claim is committed before the vendor call, so a second delivery sends nothing (ADR-0022) |
+| 9 | `GET /api/v2/:coin/wallet/:walletId/transfer/sequenceId/:sequenceId` over HTTPS |
+| 10 | Validate the destination, commit `send_attempted_at` |
+| 11 | `POST /api/v2/:coin/wallet/:walletId/sendcoins` over HTTPS; `sequenceId` is the transfer's public ID |
+| 12 | Send accepted, transfer recorded `ACCEPTED`, no result yet |
+| 13 | `POST /webhooks/bitgo/transfers` for the send once it confirms on chain, over HTTPS, to the BitGo Webhook Receiver |
+| 15 | `GET /api/v2/:coin/wallet/:walletId/transfer/:transferId`, a send out of our wallet, over HTTPS |
+| 16 | `TransferConfirmationService` matches the send by `sequenceId` |
+| 17 | Transfer `COMPLETED` and a `TransferSettledEvent` with hash and fee, in the same MySQL transaction |
+| 19 | `TransferSettledEvent` `FAILED` with the reason, in the same MySQL transaction |
+| 20 | Kafka `custody.transfer-results.v1`, key exchangeId |
+| 21 | Temporal signal `transferSettled` with reference and outcome |
+| 23 | Stage `SWEEP_COMPLETED`, or `SWEEP_FAILED` for an operator on `FAILED` |
+
+## Sequence 2: the Venue credits the sweep and the Ledger records it
+
+![UC-07 sequence 2: the Venue credits the sweep and the Ledger records it, as 15 numbered steps](img/uc07_sweep_to_the_venue_2.svg)
+
+| Notation | Meaning |
+|---|---|
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Dashed bar from an outbox or the Result Consumers | An asynchronous message: a Kafka event, written through the publisher's transactional outbox and keyed by the Exchange ID (ADR-0014), or a Temporal signal. venue-service topics may carry a `RESOURCE_NAME_PREFIX` |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity |
+| 2 | Stage `VENUE_CREDIT_TRIGGERED` and a `WatchDepositCommand` with reference `exchangeId:VENUE_CREDIT_TRIGGERED`, transaction hash and Asset, as an outbox row in the same MySQL transaction as the Stage change (ADR-0024) |
+| 3 | `ResultWait` with `EXCHANGE_VENUE_CREDIT_TIMEOUT`, 2 h |
+| 4 | Kafka `venue-watch-deposit-commands`, key exchangeId |
+| 6–7 | `DepositCreditPollJob` every 30 s: `GET /sapi/v1/capital/deposit/hisrec` by transaction hash, over HTTPS; pending, or credited with the amount |
+| 8 | Watch `CREDITED` and a `DepositCreditedEvent`, in the same MySQL transaction |
+| 9 | Kafka `venue-deposit-watch-status-notifications`, key exchangeId |
+| 10 | Temporal signal `venueCredited` with reference |
+| 12 | Stage `VENUE_CREDIT_COMPLETED` |
+| 13 | `VENUE` debit and `CUSTODY` credit plus the network fee, as in UC-21 |
+| 14 | Sweep 2 h, credit 2 h or Posting 30 min: `sweepTimedOut`, `venueCreditTimedOut` or `sweepPostingTimedOut` |
+| 15 | Stage `SWEEP_FAILED`, `VENUE_CREDIT_FAILED` or `SWEEP_POSTING_FAILED`, delayed |
 
 ## Narrative
 

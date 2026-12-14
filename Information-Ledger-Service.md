@@ -4,58 +4,16 @@
 
 The model is the end state after the 3 Flyway migrations in `ledger-service/ledger-service/src/main/resources/db/migration/`. Store: `ledger_service` [Store: MySQL], owned by ledger-service only. It has 4 domain tables, all append-only: no row is ever updated or deleted.
 
-```mermaid
-erDiagram
-  POSTING ||--|{ POSTING_ENTRY : "balances in"
-  POSTING_REFERENCE ||..o| POSTING : "handled as posted"
-  POSTING_REFERENCE ||..o| POSTING_REFUSAL : "handled as refused"
-
-  POSTING {
-    string id PK
-    string public_id UK
-    string exchange_id "Exchange ID, nullable"
-    string deposit_address "V3, nullable, one of the two set"
-    string reference UK "idempotency reference, binary collation"
-    string description
-    string fingerprint "SHA-256 of the request"
-    datetime posted_at
-  }
-  POSTING_ENTRY {
-    string id PK
-    string posting_id FK, UK "unique with line"
-    int line UK
-    string account "one of nine Ledger accounts"
-    string side "DEBIT or CREDIT"
-    string asset
-    decimal amount "greater than 0"
-  }
-  POSTING_REFUSAL {
-    string id PK
-    string exchange_id "Exchange ID, nullable"
-    string deposit_address "V3, nullable"
-    string reference UK
-    string fingerprint
-    string reason "UNBALANCED or AMOUNT_EXCEEDS_ASSET_DECIMALS"
-    datetime refused_at
-  }
-  POSTING_REFERENCE {
-    string reference PK "every reference handled"
-    datetime handled_at
-  }
-```
+![ledger-service tables: POSTING, POSTING_ENTRY, POSTING_REFERENCE, POSTING_REFUSAL](img/info_ledger_service.svg)
 
 ## Legend
 
 | Notation | Meaning |
 |---|---|
-| `PK` | Primary key column. |
-| `FK` | A foreign key the migration declares (no cascade: rows are never deleted). |
-| `FK, UK` | A foreign key that is also part of a unique constraint. |
-| `UK` | A unique constraint. The comment names the other column of a composite one. |
-| Solid line | A declared foreign key. |
-| Dashed line | Same `reference` value, no foreign key. |
-| `\|\|--\|{` | One Posting, two or more entries (the request carries 2 to 100). |
-| `\|\|..o\|` | One reference, zero or one Posting or refusal, no FK. |
+| Card | One table; the header names it, the line under it says what a row is |
+| Key icon | Primary key (bold) or unique key (`UK`) |
+| Coloured `→ TABLE` tag | Foreign key to that table, in that table's colour |
+| `?` after a type | Nullable |
 
 `decimal` is `DECIMAL(38, 18)`: 18 places hold ETH exactly (ADR-0013). `datetime` is `DATETIME(6)`. `reference` uses the binary collation `utf8mb4_0900_bin`, so references compare byte for byte.
 

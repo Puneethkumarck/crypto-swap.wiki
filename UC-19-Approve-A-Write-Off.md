@@ -11,57 +11,35 @@
 
 ## 19.1 Record, approve and post a Write-off
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor OP as Operator
-  participant FIND as Result Consumers
-  participant OBX as Exchange Outbox
-  participant WO as Write-offs
-  participant OAPI as Ops Console API
-  participant AUD as Operator Audit Trail
-  participant LED as Posting Consumer
-  participant WF as Exchange Workflow
+![UC-19: a Write-off is recorded, then approved and posted or rejected, as 21 numbered steps](img/uc19_approve_a_write_off.svg)
 
-  FIND->>OBX: WriteOffDueEntry, origin, amount, credited account, in the transaction that finds the loss
-  OBX->>WO: record pending Write-off, once per origin
-  WO->>WO: log at ERROR with ID, subject, Asset, amount, origin
-  OP->>OAPI: GET /ops/v1/write-offs [HTTP]
-  OAPI-->>OP: pending and posted Write-offs, newest first
-  OP->>OAPI: POST /ops/v1/write-offs/writeOffId/approval, reason, Idempotency-Key [HTTP]
-  alt approve a PENDING Write-off
-    OAPI->>WO: POSTING_TRIGGERED
-    OAPI->>AUD: APPROVE_WRITE_OFF action, same transaction
-    WO->>LED: PostingRequestedEvent LOSSES debit, credit CUSTODY or OWED_TO_UNKNOWN_SENDERS, ref writeOffId:WRITE_OFF_POSTING_TRIGGERED [Kafka ledger-posting-requests]
-    OAPI-->>OP: 200 Write-off
-    LED->>FIND: PostingProcessedEvent [Kafka ledger-posting-results]
-    FIND->>WO: result for a Write-off reference, never to an Exchange
-    alt POSTED
-      WO->>WO: POSTING_COMPLETED
-      opt origin exchangeId:VENUE_RETURN_SHORTFALL
-        WO->>WF: shortfallSettled posted, through the outbox [Temporal signal]
-      end
-    else REFUSED
-      WO->>WO: POSTING_FAILED, log at ERROR
-      OP->>OAPI: POST /ops/v1/write-offs/writeOffId/posting-retry [HTTP]
-      OAPI->>LED: same entries, ref writeOffId:WRITE_OFF_POSTING_TRIGGERED:2 [Kafka ledger-posting-requests]
-    end
-  else reject a PENDING Write-off
-    OP->>OAPI: POST /ops/v1/write-offs/writeOffId/rejection, reason [HTTP]
-    OAPI->>WO: REJECTED, final, nothing published
-    OAPI->>AUD: REJECT_WRITE_OFF action, same transaction
-    opt origin exchangeId:VENUE_RETURN_SHORTFALL
-      WO->>WF: shortfallSettled rejected, through the outbox [Temporal signal]
-    end
-  end
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `actor` | A persona |
-| `participant` | A component from the [component map](Context-Component-Map). `FIND` is the consumer that applies the drop or the transfer result and finds the loss. |
-| `[Kafka topic]` | Event written through exchange-service's outbox, keyed by the Exchange ID or, with none, the Deposit Address |
-| Self-arrow | A state change inside the Write-offs domain |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+
+| Step | Detail |
+|---|---|
+| 1 | The Result Consumer that applies the drop or the transfer result finds the loss. It writes `WriteOffDueEntry` with origin, amount and credited account, in the transaction that finds the loss |
+| 3 | Logged at ERROR with ID, subject, Asset, amount and origin; a state change inside the Write-offs domain |
+| 4 | `GET /ops/v1/write-offs` [HTTP] |
+| 6 | `POST /ops/v1/write-offs/{writeOffId}/approval`, reason, Idempotency-Key [HTTP] |
+| 7–9 | One transaction: the Write-off's move to `POSTING_TRIGGERED`, the `APPROVE_WRITE_OFF` operator action and the outbox row for 9 |
+| 9 | `PostingRequestedEvent`: debit `LOSSES`, credit `CUSTODY` or `OWED_TO_UNKNOWN_SENDERS`, ref `writeOffId:WRITE_OFF_POSTING_TRIGGERED` [Kafka `ledger-posting-requests`] |
+| 11 | `PostingProcessedEvent` [Kafka `ledger-posting-results`] |
+| 12 | A result for a Write-off reference goes to the Write-off, never to an Exchange |
+| 13, 15 | State changes inside the Write-offs domain |
+| 14, 21 | Origin `exchangeId:VENUE_RETURN_SHORTFALL`: `shortfallSettled` through the outbox [Temporal signal] |
+| 16 | `POST /ops/v1/write-offs/{writeOffId}/posting-retry` [HTTP] |
+| 17 | Same entries, ref `writeOffId:WRITE_OFF_POSTING_TRIGGERED:2` [Kafka `ledger-posting-requests`] |
+| 18 | `POST /ops/v1/write-offs/{writeOffId}/rejection`, reason [HTTP] |
+| 19–20 | One transaction; nothing is published |
+
+Kafka events here are written through exchange-service's outbox, keyed by the Exchange ID or, with none, the Deposit Address.
 
 **Narrative.** The code that finds a loss schedules a Write-off through the outbox with an origin unique to that loss, so finding it again records nothing new. The Write-off waits as pending and is logged at ERROR. An operator lists Write-offs and approves or rejects each one with a reason. An approval moves it to `POSTING_TRIGGERED`, publishes its Posting under a fixed reference and records the operator action, all in one transaction. ledger-service records the Posting once per reference. A rejection posts nothing and is final. When the Write-off is a return's shortfall, its outcome signals the Exchange's Workflow, which goes on to the withdrawal or stops for a retry.
 

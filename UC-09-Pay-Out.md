@@ -13,60 +13,42 @@
 
 ## Sequence
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant OUT as Exchange Outbox
-  participant NOT as Notifier
-  participant WX as Withdrawal Executor
-  participant VOUT as Venue Outbox
-  participant RC as Result Consumers
-  participant BN as Binance
-
-  WF->>ACT: requestPayout [Temporal Activity]
-  ACT->>ACT: payout amount is the net proceeds less the Margin
-  alt the payout amount is positive
-    ACT->>OUT: Stage PAYOUT_TRIGGERED, Status Sending, WithdrawCommand reference exchangeId:PAYOUT_TRIGGERED, Recipient Address, amount [outbox row, same MySQL transaction]
-    ACT-->>WF: ResultWait with EXCHANGE_PAYOUT_TIMEOUT, 2 h
-  else zero or less
-    ACT-->>WF: no wait, Stage PAYOUT_FAILED, delayed, waits for an operator
-  end
-  OUT-->>WX: WithdrawCommand key exchangeId [Kafka venue-withdraw-commands]
-  WX->>WX: record the withdrawal once per reference, commit a claim
-  opt a send was attempted by an earlier delivery
-    WX->>BN: GET /sapi/v1/capital/withdraw/history by withdrawOrderId, from the attempt time [HTTPS]
-    Note over WX,BN: Listed: accepted, no resend. Not listed: resend only inside the safe window.
-  end
-  WX->>WX: commit the send attempt
-  WX->>BN: POST /sapi/v1/capital/withdraw/apply, withdrawOrderId is the withdrawal's public ID [HTTPS]
-  BN-->>WX: accepted with Binance's ID, or refused
-  loop WithdrawalConfirmationPollJob every 30 s while the withdrawal is open
-    WX->>BN: GET /sapi/v1/capital/withdraw/history [HTTPS]
-    BN-->>WX: processing, completed with transaction hash and fee, or failed
-  end
-  WX->>VOUT: withdrawal COMPLETED, WithdrawalSettledEvent hash and fee [same MySQL transaction]
-  VOUT-->>RC: WithdrawalSettledEvent key exchangeId [Kafka venue-withdrawal-status-notifications]
-  RC-->>WF: signal payoutSettled reference [Temporal]
-  WF->>ACT: applyPayout
-  ACT->>OUT: Stage PAYOUT_COMPLETED, Status Finished, ExchangeStatusChangedEvent [outbox row]
-  OUT-->>NOT: ExchangeStatusChangedEvent Finished [Kafka exchange-exchange-status-notifications]
-  NOT-->>G: what they received and the payout hash, when an email was given [HTTPS Postmark API]
-  WF->>ACT: requestPayoutPosting, paid, network fee, Venue fees and Margin, as in UC-21
-  WF->>ACT: startCooldown, Deposit Address kept for EXCHANGE_DEPOSIT_ADDRESS_COOLDOWN, 7 days
-  WF->>ACT: releaseAddress after the durable timer [Temporal Activity]
-  ACT->>OUT: ReleaseDepositAddressCommand, no result awaited [Kafka custody.deposit-address-releases.v1]
-```
+![UC-09: the payout is withdrawn from Binance and the Guest is told, as 24 numbered steps](img/uc09_pay_out.svg)
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: Temporal Activity, HTTP request or in-process call |
-| `-->>` | Reply, or an asynchronous message: a Kafka event, a Temporal signal or an email |
-| `[Kafka topic]` | Written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014). venue-service topics may carry a `RESOURCE_NAME_PREFIX`. |
-| `[outbox row]` | Written in the same MySQL transaction as the Stage change |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply, or an asynchronous message: a Kafka event, a Temporal signal or an email |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Kafka topic in a step | Written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014). venue-service topics may carry a `RESOURCE_NAME_PREFIX` |
 | Claim | `claimed_until`, committed before Binance is asked (ADR-0022) |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity |
+| 2 | The payout amount is the net proceeds less the Margin |
+| 3 | Stage `PAYOUT_TRIGGERED`, Status Sending, and an outbox row for `WithdrawCommand` (reference `exchangeId:PAYOUT_TRIGGERED`, Recipient Address, amount), in the same MySQL transaction |
+| 4 | `ResultWait` with `EXCHANGE_PAYOUT_TIMEOUT`, 2 h |
+| 5 | No wait; Stage `PAYOUT_FAILED`, delayed, waits for an operator |
+| 6 | Kafka `venue-withdraw-commands`, key `exchangeId` |
+| 7 | The withdrawal is recorded once per reference and a claim is committed |
+| 8 | `GET /sapi/v1/capital/withdraw/history` by `withdrawOrderId`, from the attempt time (HTTPS) |
+| 10 | `POST /sapi/v1/capital/withdraw/apply`; `withdrawOrderId` is the withdrawal's public ID (HTTPS) |
+| 12 | `GET /sapi/v1/capital/withdraw/history` (HTTPS) |
+| 13 | Completed carries the transaction hash and fee |
+| 14 | Withdrawal `COMPLETED` and `WithdrawalSettledEvent` (hash, fee), in the same MySQL transaction |
+| 15 | Kafka `venue-withdrawal-status-notifications`, key `exchangeId` |
+| 16 | Temporal signal `payoutSettled` with the reference |
+| 18 | Stage `PAYOUT_COMPLETED`, Status Finished, and an outbox row for `ExchangeStatusChangedEvent` |
+| 19 | Kafka `exchange-exchange-status-notifications` |
+| 20 | Only when an email was given: what they received and the payout hash, through the Postmark API (HTTPS) |
+| 21 | Paid amount, network fee, Venue fees and Margin, as in UC-21 |
+| 22 | The Deposit Address is kept for `EXCHANGE_DEPOSIT_ADDRESS_COOLDOWN`, 7 days |
+| 23 | Temporal Activity, after the durable timer |
+| 24 | Kafka `custody.deposit-address-releases.v1`; no result is awaited |
 
 ## Narrative
 

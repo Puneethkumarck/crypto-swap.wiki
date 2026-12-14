@@ -11,53 +11,36 @@
 
 ## 11.1 Expiry, late-deposit window and release
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant AGG as Exchange Aggregate
-  participant OBX as Exchange Outbox
-  participant RC as Result Consumers
-  participant TRK as Deposit Tracker
-  participant POOL as Deposit Address Pool
+![UC-11: expiry, the late-deposit window and the release of the Deposit Address, as 17 numbered steps](img/uc11_expire_and_release_the_deposit_address.svg)
 
-  Note over WF: started through the outbox at creation, expiry timer armed at the deposit deadline
-  WF->>ACT: expiry timer fired, expire [Temporal Activity]
-  ACT->>AGG: Stage EXPIRED, if still AWAITING_DEPOSIT
-  ACT->>OBX: ExchangeStatusChangedEvent Expired, same transaction
-  OBX->>OBX: send [Kafka exchange-exchange-status-notifications]
-  ACT-->>WF: late-deposit window ends at deadline plus EXCHANGE_LATE_DEPOSIT_WINDOW
-  alt deposit inside the late-deposit window
-    TRK->>RC: DepositNotification [Kafka custody.deposit-notifications.v1]
-    RC->>WF: depositSeen [Temporal signal]
-    WF->>ACT: record deposit, Status Confirming [Temporal Activity]
-    Note over WF: goes on as any deposit (UC-04), the address is released after the Exchange settles
-  else window closes with no deposit
-    WF->>ACT: start the cooldown [Temporal Activity]
-    ACT->>AGG: record cooldown close time, now plus EXCHANGE_DEPOSIT_ADDRESS_COOLDOWN
-    ACT-->>WF: close time
-    Note over WF: durable timer until the cooldown closes, 7 days by default
-    WF->>ACT: release the address [Temporal Activity]
-    alt no other transfer or extra deposit keeps the address
-      ACT->>AGG: record releasedAt, the time the release was requested
-      ACT->>OBX: ReleaseDepositAddressCommand keyed by Exchange ID, same transaction
-      OBX->>POOL: ReleaseDepositAddressCommand [Kafka custody.deposit-address-releases.v1]
-      POOL->>POOL: free the slot if it still names this Exchange, publish nothing
-    else another transfer keeps it
-      ACT->>AGG: hold the address for the transfer, log at ERROR
-    end
-    Note over WF: Workflow completes, no result is awaited (ADR-0029)
-  end
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `participant` | A component from the [component map](Context-Component-Map) |
-| `Note over WF` | A durable Workflow timer or a Workflow state (ADR-0024) |
-| `[Kafka topic]` | Event written through the sender's outbox; `OBX->>OBX` is the relay sending a committed entry |
-| `[Temporal signal]`, `[Temporal Activity]` | A signal into the Workflow, or an Activity it runs |
-| Dashed arrow | The Activity's answer back to the Workflow |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it: a durable Workflow timer or a Workflow state (ADR-0024) |
+| Kafka topic in a step | Event written through the sender's outbox |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity |
+| 2 | Stage `EXPIRED`, only if still `AWAITING_DEPOSIT` |
+| 3 | `ExchangeStatusChangedEvent` Expired, in the same transaction |
+| 4 | The relay sends the committed entry to Kafka `exchange-exchange-status-notifications` |
+| 5 | The late-deposit window ends at the deadline plus `EXCHANGE_LATE_DEPOSIT_WINDOW` |
+| 6 | Kafka `custody.deposit-notifications.v1` |
+| 7 | Temporal signal |
+| 8 | Temporal Activity; Status Confirming |
+| 9 | Temporal Activity |
+| 10 | Close time is now plus `EXCHANGE_DEPOSIT_ADDRESS_COOLDOWN` |
+| 12 | Temporal Activity |
+| 13 | `releasedAt` is the time the release was requested |
+| 14 | `ReleaseDepositAddressCommand` keyed by Exchange ID, in the same transaction |
+| 15 | Kafka `custody.deposit-address-releases.v1` |
+| 16 | The slot is freed only if it still names this Exchange; nothing is published |
+| 17 | The address is held for the transfer |
 
 **Narrative.** The Workflow owns three timers: the 24-hour deposit deadline, the 7-day late-deposit window and the 7-day cooldown. When the deadline passes with no deposit, an Activity moves the Exchange to Expired and publishes the Status change in the same transaction. A first deposit inside the late-deposit window is taken as any deposit. When the window closes with nothing recorded, the cooldown starts. The same cooldown starts after a Finished payout's Posting result, after a refund's Posting result, and after a holding move's Posting result (UC-10). When the cooldown closes, one Activity records `releasedAt` and publishes `ReleaseDepositAddressCommand` in one transaction. No Stage changes and no result is awaited. custody-service frees the slot once and never frees one assigned to another Exchange since.
 

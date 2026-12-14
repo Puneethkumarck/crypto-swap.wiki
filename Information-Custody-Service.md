@@ -8,103 +8,30 @@ The model is the end state after the 7 Flyway migrations in `custody-service/cus
 - **Deposits:** `deposit` and its history.
 - **Transfers:** `transfer` and its history.
 
-```mermaid
-erDiagram
-  DEPOSIT_ADDRESS_POOL ||--o{ DEPOSIT_ADDRESS : "has slots"
-  DEPOSIT_ADDRESS |o..o{ DEPOSIT : "address, no FK"
-  DEPOSIT ||--|{ DEPOSIT_STATUS_HISTORY : "records every status"
-  DEPOSIT |o..o{ TRANSFER : "returned by, no FK"
-  TRANSFER ||--|{ TRANSFER_STATUS_HISTORY : "records every status"
-
-  DEPOSIT_ADDRESS_POOL {
-    string asset PK "BTC, ETH, USDT_ERC20, USDC_ERC20"
-  }
-  DEPOSIT_ADDRESS {
-    string id PK "internal only, ADR-0020"
-    string asset FK
-    string address UK "null while reserved"
-    string exchange_id UK "Exchange ID holding it, null when free"
-    datetime claimed_until "reservation claim"
-    datetime issued_at
-    datetime assigned_at
-    bigint version
-  }
-  DEPOSIT {
-    string id PK
-    string public_id UK "V6"
-    string transfer_id UK "BitGo transfer ID, unique with address"
-    string address UK "Deposit Address"
-    string exchange_id "Exchange ID that held the address, null if none"
-    string asset
-    decimal amount
-    string transaction_hash
-    int confirmations "last count notified"
-    int required_confirmations "V7"
-    string status "SEEN or DROPPED"
-    datetime first_seen_at
-    datetime updated_at
-    bigint version
-  }
-  DEPOSIT_STATUS_HISTORY {
-    string deposit_id PK, FK
-    int position PK
-    string status
-    datetime changed_at
-    string changed_by
-    string reason
-  }
-  TRANSFER {
-    string id PK
-    string public_id UK "BitGo sequenceId"
-    string idempotency_reference UK "from RequestTransferCommand"
-    string purpose "SWEEP_TO_VENUE, REFUND, MOVE_TO_HOLDING, REFUND_FROM_HOLDING, RETURN_DEPOSIT"
-    string exchange_id "Exchange ID, null for an unassigned deposit"
-    string asset
-    decimal amount
-    string destination_address
-    string deposit_transfer_id "deposit.transfer_id it moves"
-    string deposit_address
-    string returned_deposit_transfer_id UK "unique with deposit_address"
-    string status
-    datetime requested_at
-    datetime claimed_until "ADR-0022 claim"
-    datetime send_attempted_at "ADR-0022"
-    string pending_approval_id
-    string vendor_transfer_id
-    string sent_to_address
-    string transaction_hash
-    datetime accepted_at "V5"
-    datetime overdue_alerted_at "V5"
-    int overdue_alert_attempts "V5"
-    decimal network_fee
-    string network_fee_asset
-    string failure_reason
-    datetime settled_at
-    bigint version
-  }
-  TRANSFER_STATUS_HISTORY {
-    string transfer_id PK, FK "transfer.id"
-    int position PK
-    string status
-    datetime changed_at
-    string changed_by
-    string reason
-  }
-```
+![custody-service tables: DEPOSIT_ADDRESS_POOL, DEPOSIT_ADDRESS, DEPOSIT, TRANSFER and the two status histories](img/info_custody_service.svg)
 
 ## Legend
 
 | Notation | Meaning |
 |---|---|
-| `PK` | Primary key column. Two `PK` lines in one table form a composite key. |
-| `FK` | A foreign key the migration declares. History FKs cascade on delete. |
-| `PK, FK` | Part of the primary key and also a foreign key to the parent. |
-| `UK` | Part of a unique constraint. The comment names the other columns of a composite one. |
-| Solid line | A declared foreign key. |
-| Dashed line | A match by value with no foreign key. |
-| `\|\|--o{` | One parent, zero or more children. |
-| `\|\|--\|{` | One parent, one or more children. |
-| `\|o..o{` | Zero or one on the left, zero or more on the right, no FK. |
+| Card | One table; the header names it, the line under it says what a row is |
+| Key icon | Primary key (bold) or unique key (`UK`) |
+| Coloured `→ TABLE` tag | Foreign key to that table, in that table's colour |
+| `?` after a type | Nullable |
+| `UK` with "with `column`" | Part of a composite unique constraint with the named column |
+| Text after `·` | What the column holds, or the migration that added it |
+| "Primary key: … + position" | A composite primary key: the `→` column and `position`, which carries the key icon |
+| Colour | One group: teal for the pool, green for deposits, blue for transfers |
+
+### Relationships
+
+| From | To | Cardinality | Kind |
+|---|---|---|---|
+| `deposit_address_pool` | `deposit_address` | One pool row, zero or more slots | Declared FK on `asset` |
+| `deposit_address` | `deposit` | Zero or one slot, zero or more deposits | Same `address`, no FK |
+| `deposit` | `deposit_status_history` | One parent, one or more entries | Declared FK, cascades on delete |
+| `deposit` | `transfer` | Zero or one deposit, returned by zero or more transfers | `deposit_transfer_id` and `deposit_address`, no FK |
+| `transfer` | `transfer_status_history` | One parent, one or more entries | Declared FK to `transfer.id`, cascades on delete |
 
 `transfer_id` means two things here. On `deposit` it is BitGo's transfer ID. On `transfer_status_history` it is the FK to `transfer.id`. `decimal` is `DECIMAL(38, 18)` (ADR-0013). `datetime` is `TIMESTAMP(6)`.
 

@@ -13,110 +13,84 @@
 
 ## Sequence 1: deposit seen, confirmed and posted
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  participant BG as BitGo
-  participant WR as BitGo Webhook Receiver
-  participant DT as Deposit Tracker
-  participant COUT as Custody Outbox
-  participant RC as Result Consumers
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-
-  G->>BG: send coins to the Deposit Address [blockchain network]
-  loop at first sight, then at the required confirmations
-    BG->>WR: POST /webhooks/bitgo/transfers with X-Signature-SHA256 [HTTPS via the ingress]
-    WR->>DT: receive body of at most 64 KiB and the signature
-    DT->>DT: verify the signature, read the notice as a hint only
-    DT->>BG: GET /api/v2/:coin/wallet/:walletId/transfer/:transferId [HTTPS]
-    BG-->>DT: transfer state, confirmations, credits per address
-    alt a receive into a deposit wallet, new or with more confirmations
-      DT->>COUT: Deposit saved, DepositNotification exchangeId, transferId, amount, confirmations [same MySQL transaction]
-    else a replay with nothing new, or a receive into a holding wallet
-      Note over DT: nothing published
-    end
-    WR-->>BG: 200
-    COUT-->>RC: DepositNotification key exchangeId [Kafka custody.deposit-notifications.v1]
-    RC-->>WF: signal depositSeen transferId and confirmations [Temporal]
-    WF->>ACT: recordDeposit [Temporal Activity]
-    ACT->>ACT: Stage to DEPOSIT_CONFIRMING, or DEPOSIT_CONFIRMED once the confirmations are reached
-    Note over ACT: Each Status change goes out as ExchangeStatusChangedEvent<br/>on exchange-exchange-status-notifications, read by the Notifier.
-  end
-  WF->>WF: deposit confirmed, later reports go to a side branch as extra deposits
-  WF->>ACT: requestPosting, deposit Posting CUSTODY to OWED_TO_GUESTS as in UC-21
-  Note over WF,ACT: Once posted, the Workflow asks for screening (UC-05).
-  opt no deposit by the deposit deadline, 24 h
-    WF->>ACT: expire [Temporal Activity, durable timer]
-    ACT->>ACT: Stage EXPIRED, late-deposit deadline is 7 days on
-    alt a first deposit inside the late-deposit window
-      Note over WF: back to DEPOSIT_CONFIRMING and on as above
-    else nothing by the late-deposit deadline
-      WF->>ACT: startCooldown, then releaseAddress after 7 days
-      Note over ACT: ReleaseDepositAddressCommand to custody-service<br/>[Kafka custody.deposit-address-releases.v1], no result awaited (ADR-0029)
-    end
-  end
-```
-
-## Sequence 2: deposit dropped from the chain
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant BG as BitGo
-  participant WR as BitGo Webhook Receiver
-  participant DT as Deposit Tracker
-  participant COUT as Custody Outbox
-  participant RC as Result Consumers
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-
-  BG->>WR: POST /webhooks/bitgo/transfers [HTTPS]
-  WR->>DT: receive
-  DT->>BG: GET /api/v2/:coin/wallet/:walletId/transfer/:transferId [HTTPS]
-  BG-->>DT: transfer the vendor now reports dropped
-  DT->>COUT: Deposit marked dropped, DepositDroppedNotification [same MySQL transaction]
-  COUT-->>RC: DepositDroppedNotification key exchangeId [Kafka custody.deposit-dropped-notifications.v1]
-  RC-->>WF: signal depositDropped transferId [Temporal]
-  alt the dropped deposit was recorded and not yet confirmed
-    WF->>ACT: dropDeposit [Temporal Activity]
-    ACT->>ACT: Stage back to AWAITING_DEPOSIT, Status Waiting
-    WF->>WF: original deadline applies again, other transfers seen are applied again in order
-  else already confirmed
-    WF->>ACT: dropDeposit
-    ACT->>ACT: nothing changes, logged at ERROR for an operator
-  end
-```
-
-## Sequence 3: transfer webhooks kept registered
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant JOB as Custody Jobs
-  participant BG as BitGo
-
-  loop TransferWebhookReconciliationJob every 10 min, one replica at a time
-    JOB->>BG: GET /api/v2/:coin/wallet/:walletId/webhooks per deposit and holding wallet [HTTPS]
-    BG-->>JOB: webhooks with their confirmations and condition
-    opt a needed threshold has no usable webhook, 0 or the Asset's required confirmations
-      JOB->>BG: POST /api/v2/:coin/wallet/:walletId/webhooks [HTTPS]
-    end
-    opt a suspended webhook of ours whose replacement is in place
-      JOB->>BG: DELETE /api/v2/:coin/wallet/:walletId/webhooks [HTTPS]
-    end
-  end
-  Note over JOB: A failed run sets the gauge transfer.webhooks.reconciliation.failed to 1 and logs at ERROR.
-```
+![UC-04 sequence 1: a deposit is seen, confirmed and posted, as 17 numbered steps](img/uc04_receive_a_deposit_1.svg)
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: HTTP request, in-process call or Temporal Activity |
-| `-->>` | Reply, or an asynchronous message: a Kafka event or a Temporal signal |
-| `[Kafka topic]` | Written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014) |
-| `:coin`, `:walletId`, `:transferId` | Path placeholders; Mermaid text cannot hold braces |
-| Self-call on the Workflow | Workflow logic with no Activity, such as a timer or a branch |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Dashed bar from an outbox or the Result Consumers | An asynchronous message: a Kafka event, written through the publisher's transactional outbox and keyed by the Exchange ID (ADR-0014), or a Temporal signal |
+| Pill in the Exchange Workflow lane | Workflow logic with no Activity, such as a timer or a branch |
+
+| Step | Detail |
+|---|---|
+| 1 | On the blockchain network |
+| 2 | `POST /webhooks/bitgo/transfers` with `X-Signature-SHA256`, over HTTPS via the ingress |
+| 3 | A body of at most 64 KiB, and the signature |
+| 4 | The notice is read as a hint only |
+| 5 | `GET /api/v2/:coin/wallet/:walletId/transfer/:transferId` over HTTPS |
+| 6 | Transfer state, confirmations, credits per address |
+| 7 | A receive into a deposit wallet, new or with more confirmations: the Deposit and a `DepositNotification` with exchangeId, transferId, amount and confirmations, in the same MySQL transaction |
+| 9 | Kafka `custody.deposit-notifications.v1`, key exchangeId |
+| 10 | Temporal signal `depositSeen` with transferId and confirmations |
+| 11, 14, 15, 17 | Temporal Activities; `expire` runs on a durable timer |
+| 12 | Stage `DEPOSIT_CONFIRMING`, or `DEPOSIT_CONFIRMED` once the confirmations are reached. Each Status change goes out as `ExchangeStatusChangedEvent` on `exchange-exchange-status-notifications`, read by the Notifier |
+| 13 | Deposit confirmed; later reports go to a side branch as extra deposits |
+| 14 | Deposit Posting `CUSTODY` to `OWED_TO_GUESTS`, as in UC-21 |
+| 16 | Stage `EXPIRED`; the late-deposit deadline is 7 days on |
+| 17 | `startCooldown`, then `releaseAddress` after 7 days: `ReleaseDepositAddressCommand` on Kafka `custody.deposit-address-releases.v1` |
+
+## Sequence 2: deposit dropped from the chain
+
+![UC-04 sequence 2: a deposit dropped from the chain, as 12 numbered steps](img/uc04_receive_a_deposit_2.svg)
+
+| Notation | Meaning |
+|---|---|
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Dashed bar from an outbox or the Result Consumers | An asynchronous message: a Kafka event, written through the publisher's transactional outbox and keyed by the Exchange ID (ADR-0014), or a Temporal signal |
+| Pill in the Exchange Workflow lane | Workflow logic with no Activity, such as a timer or a branch |
+
+| Step | Detail |
+|---|---|
+| 1 | `POST /webhooks/bitgo/transfers` over HTTPS |
+| 3 | `GET /api/v2/:coin/wallet/:walletId/transfer/:transferId` over HTTPS |
+| 4 | The transfer the vendor now reports dropped |
+| 5 | Deposit marked dropped and a `DepositDroppedNotification` written, in the same MySQL transaction |
+| 6 | Kafka `custody.deposit-dropped-notifications.v1`, key exchangeId |
+| 7 | Temporal signal `depositDropped` with transferId |
+| 8, 11 | `dropDeposit`, a Temporal Activity |
+| 9 | Stage back to `AWAITING_DEPOSIT`, Status Waiting |
+| 10 | The original deadline applies again; other transfers seen are applied again in order |
+| 12 | Nothing changes; logged at ERROR for an operator |
+
+## Sequence 3: transfer webhooks kept registered
+
+![UC-04 sequence 3: the transfer webhooks are kept registered, as 4 numbered steps](img/uc04_receive_a_deposit_3.svg)
+
+| Notation | Meaning |
+|---|---|
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+
+| Step | Detail |
+|---|---|
+| 1–4 | `TransferWebhookReconciliationJob`, over HTTPS to `/api/v2/:coin/wallet/:walletId/webhooks` |
+| 1 | `GET` per deposit and holding wallet |
+| 3 | `POST` when a needed threshold, 0 or the Asset's required confirmations, has no usable webhook |
+| 4 | `DELETE` a suspended webhook of ours whose replacement is in place |
 
 ## Narrative
 

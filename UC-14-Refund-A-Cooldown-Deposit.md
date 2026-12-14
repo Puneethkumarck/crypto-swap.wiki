@@ -13,146 +13,117 @@ Three diagrams: the screened refund to an address on file, the review of a held 
 
 ## 14.1 Screen and refund to the Refund Address on file
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant TRK as Deposit Tracker
-  participant RC as Result Consumers
-  participant AGG as Exchange Aggregate
-  participant XWF as Extra Deposit Workflow
-  participant ACT as Workflow Activities
-  participant LED as Posting Consumer
-  participant SCR as Screening Consumers
-  participant CAPI as Internal Custody API
-  participant TX as Transfer Executor
-  participant POOL as Deposit Address Pool
+![UC-14.1: a cooldown deposit and the Refund Address are screened and the deposit refunded, as 25 numbered steps](img/uc14_refund_a_cooldown_deposit_1.svg)
 
-  TRK->>RC: DepositNotification, own Asset, Exchange done [Kafka custody.deposit-notifications.v1]
-  RC->>AGG: open the record, kind COOLDOWN, Exchange Status unchanged
-  RC->>XWF: signal-with-start, through the outbox [Temporal]
-  XWF->>ACT: post once confirmed, ref exchangeId:Xhash:DEPOSIT:1 [Temporal Activity]
-  ACT->>LED: PostingRequestedEvent CUSTODY to OWED_TO_GUESTS [Kafka ledger-posting-requests]
-  LED->>RC: PostingProcessedEvent [Kafka ledger-posting-results]
-  RC->>XWF: postingResult [Temporal signal]
-  XWF->>ACT: request deposit screening [Temporal Activity]
-  ACT->>SCR: DepositScreeningRequest, ref exchangeId:Xhash:SCREENING:1 [Kafka compliance-deposit-screening-requests]
-  SCR->>RC: DepositScreeningDecision PROCEED [Kafka compliance-deposit-screening-results]
-  RC->>XWF: screeningResult [Temporal signal]
-  XWF->>ACT: screen the Refund Address on file [Temporal Activity]
-  ACT->>SCR: AddressScreeningRequest, ref exchangeId:Xhash:ADDRESS:1 [Kafka compliance-address-screening-requests]
-  SCR->>RC: AddressScreeningDecision PROCEED [Kafka compliance-address-screening-results]
-  RC->>XWF: screeningResult [Temporal signal]
-  XWF->>ACT: apply proceed [Temporal Activity]
-  opt BTC or ETH
-    ACT->>CAPI: GET /internal/v1/network-fees/asset [HTTP /internal]
-  end
-  ACT->>TX: RequestTransferCommand RETURN_DEPOSIT, ref exchangeId:Xhash:RETURN:1 [Kafka custody.transfer-requests.v1]
-  TX->>RC: TransferSettledEvent [Kafka custody.transfer-results.v1]
-  RC->>XWF: transferResult [Temporal signal]
-  XWF->>ACT: request return Posting, ref exchangeId:Xhash:RETURNED:1 [Temporal Activity]
-  ACT->>LED: PostingRequestedEvent [Kafka ledger-posting-requests]
-  LED->>RC: PostingProcessedEvent [Kafka ledger-posting-results]
-  RC->>XWF: postingResult, record settled, cooldown restarts [Temporal signal]
-  Note over XWF: sleeps until the moved cooldown close time
-  XWF->>POOL: ReleaseDepositAddressCommand via Activity and outbox, once [Kafka custody.deposit-address-releases.v1]
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `participant` | A component from the [component map](Context-Component-Map) |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Shortened lane names | Extra Deposit: Extra Deposit Workflow. Custody API: Internal Custody API. Address Pool: Deposit Address Pool |
+| `Xhash` | `X` plus the first 10 hex of the SHA-256 of the transfer ID; results with it go to this Workflow, not the Exchange's |
 | `ACCOUNT_A to ACCOUNT_B` in a Posting | Debit the first account, credit the second |
-| `Xhash` | `X` plus the first 10 hex of the SHA-256 of the transfer ID; results with it go to this Workflow |
 | `screeningResult` | One signal for both the deposit screening and the Refund Address screening |
-| `opt` | BTC and ETH pay their fee in themselves, so the refund sends the amount less the fee estimate |
+
+| Step | Detail |
+|---|---|
+| 1 | Kafka `custody.deposit-notifications.v1`: own Asset, Exchange done |
+| 2 | Kind `COOLDOWN`; the Exchange's Status is unchanged |
+| 3 | Temporal signal-with-start, through the outbox |
+| 4 | Temporal Activity, reference `exchangeId:Xhash:DEPOSIT:1` |
+| 5 | Kafka `ledger-posting-requests`: `CUSTODY to OWED_TO_GUESTS` |
+| 6 | Kafka `ledger-posting-results` |
+| 7 | Temporal signal |
+| 8 | Temporal Activity |
+| 9 | Kafka `compliance-deposit-screening-requests`, reference `exchangeId:Xhash:SCREENING:1` |
+| 10 | Kafka `compliance-deposit-screening-results` |
+| 11 | Temporal signal |
+| 12 | Temporal Activity |
+| 13 | Kafka `compliance-address-screening-requests`, reference `exchangeId:Xhash:ADDRESS:1` |
+| 14 | Kafka `compliance-address-screening-results` |
+| 15 | Temporal signal |
+| 16 | Temporal Activity |
+| 17 | `GET /internal/v1/network-fees/{asset}` (HTTP /internal). BTC and ETH pay their fee in themselves, so the refund sends the amount less the fee estimate |
+| 18 | Kafka `custody.transfer-requests.v1`, reference `exchangeId:Xhash:RETURN:1` |
+| 19 | Kafka `custody.transfer-results.v1` |
+| 20 | Temporal signal |
+| 21 | Temporal Activity, reference `exchangeId:Xhash:RETURNED:1` |
+| 22 | Kafka `ledger-posting-requests` |
+| 23 | Kafka `ledger-posting-results` |
+| 24 | Temporal signal; the record is settled and the cooldown restarts |
+| 25 | Through an Activity and the outbox to Kafka `custody.deposit-address-releases.v1`, once |
 
 **Narrative.** A Cooldown deposit is posted and screened like a deposit, with its own Workflow. The Exchange's Status stays Finished, Refunded or Expired. A proceed leads to a fresh screening of the Refund Address on file. A second proceed orders the refund in the same Activity, less the fee for BTC and ETH, whole for USDT and USDC. Once the refund's Posting is recorded, the record is settled and the cooldown's close time moves to now plus `EXCHANGE_DEPOSIT_ADDRESS_COOLDOWN`. The record's Workflow then releases the address, unless the time has moved again or another record still keeps it.
 
 ## 14.2 Review of a held cooldown deposit
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor OP as Operator
-  participant OAPI as Ops Console API
-  participant CMP as Internal Compliance API
-  participant CR as Compliance Review
-  participant AUD as Operator Audit Trail
-  participant XWF as Extra Deposit Workflow
-  participant ACT as Workflow Activities
-  participant SCR as Screening Consumers
+![UC-14.2: an operator reviews a held cooldown deposit, as 10 numbered steps](img/uc14_refund_a_cooldown_deposit_2.svg)
 
-  Note over XWF: HOLD or REFUSE moved the record to SCREENING_HELD, Exchange reads Verifying DEPOSIT_REVIEW
-  OP->>OAPI: POST /ops/v1/exchanges/id/cooldown-deposits/transferId/review-decision, REFUND or KEEP [HTTP]
-  opt outcome REFUND
-    OAPI->>CMP: GET /internal/v1/compliance-records/exchangeId, latest screening result [HTTP /internal]
-  end
-  OAPI->>CMP: POST /internal/v1/compliance-records/exchangeId/review-decisions [HTTP /internal]
-  CMP->>CR: record outcome, deposit reference, operator, key
-  OAPI->>AUD: record change and REFUND_ or KEEP_COOLDOWN_DEPOSIT action, one transaction
-  OAPI->>XWF: changed, through the outbox [Temporal signal]
-  alt REFUND, screening was UNAVAILABLE
-    XWF->>ACT: screen the deposit again [Temporal Activity]
-    ACT->>SCR: DepositScreeningRequest, ref exchangeId:Xhash:SCREENING:n [Kafka compliance-deposit-screening-requests]
-  else REFUND, vendor answered
-    XWF->>ACT: screen the Refund Address, then refund as in 14.1 [Temporal Activity]
-  else KEEP
-    Note over XWF: KEPT, blocked, report due, address kept
-    OP->>OAPI: POST .../cooldown-deposits/transferId/report, time made [HTTP]
-  end
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `[HTTP /internal]` | compliance-service's private-network routes (ADR-0017) |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Compliance API | The Internal Compliance API: compliance-service's private-network routes (ADR-0017) |
 | Re-screen | Also offered on its own: `POST .../cooldown-deposits/{transferId}/re-screen` (`RESCREEN_COOLDOWN_DEPOSIT`) |
+
+| Step | Detail |
+|---|---|
+| 1 | `POST /ops/v1/exchanges/{id}/cooldown-deposits/{transferId}/review-decision`, `REFUND` or `KEEP` (HTTP) |
+| 2 | `GET /internal/v1/compliance-records/{exchangeId}`, the latest screening result (HTTP /internal) |
+| 3 | `POST /internal/v1/compliance-records/{exchangeId}/review-decisions` (HTTP /internal) |
+| 4 | Records the outcome, the deposit reference, the operator and the key |
+| 5 | The record change and the `REFUND_COOLDOWN_DEPOSIT` or `KEEP_COOLDOWN_DEPOSIT` action in one transaction |
+| 6 | Temporal signal, through the outbox |
+| 7 | Temporal Activity |
+| 8 | Kafka `compliance-deposit-screening-requests`, reference `exchangeId:Xhash:SCREENING:n` |
+| 9 | Temporal Activity: screens the Refund Address, then refunds as in 14.1 |
+| 10 | `POST .../cooldown-deposits/{transferId}/report` with the time the report was made (HTTP) |
 
 **Narrative.** A held deposit puts the Exchange under review, shown as Verifying. The operator decides on the Ops Console. The decision is recorded in compliance-service first, then the record changes with its operator action in one transaction (ADR-0026). When the screening vendor could not answer, a `REFUND` screens the deposit again instead of refunding. A `KEEP` blocks the deposit until a later `REFUND` or a drop, and a report is due until the operator records when it was made.
 
 ## 14.3 No Refund Address: wait, holding move and claim
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  actor OP as Operator
-  participant GAPI as Guest API
-  participant OAPI as Ops Console API
-  participant XWF as Extra Deposit Workflow
-  participant ACT as Workflow Activities
-  participant TX as Transfer Executor
-  participant LED as Posting Consumer
-  participant RC as Result Consumers
+![UC-14.3: with no Refund Address the deposit waits, moves to the holding wallet and is claimed, as 20 numbered steps](img/uc14_refund_a_cooldown_deposit_3.svg)
 
-  XWF->>ACT: refund due, no Refund Address on file [Temporal Activity]
-  ACT-->>XWF: REFUND_ADDRESS_MISSING, Exchange reads Refund Pending
-  Note over XWF: timer at awaitingAddressSince plus EXCHANGE_HOLDING_MOVE_DELAY
-  alt Refund Address given before the timer
-    G->>GAPI: POST /v1/guest/exchanges/id/refund-address [HTTP]
-    GAPI->>XWF: changed, for each waiting record, through the outbox [Temporal signal]
-    XWF->>ACT: screen and refund from the Deposit Address as in 14.1 [Temporal Activity]
-  else timer fires, amount over twice the fee
-    XWF->>ACT: wakeUp, read the fee estimate [Temporal Activity]
-    ACT->>TX: RequestTransferCommand MOVE_TO_HOLDING, ref exchangeId:Xhash:HOLD:1 [Kafka custody.transfer-requests.v1]
-    TX->>RC: TransferSettledEvent [Kafka custody.transfer-results.v1]
-    RC->>XWF: transferResult [Temporal signal]
-    XWF->>ACT: HOLDING_MOVE_COMPLETED, request ref exchangeId:Xhash:HELD:1 [Temporal Activity]
-    ACT->>LED: PostingRequestedEvent HOLDING_WALLET to CUSTODY [Kafka ledger-posting-requests]
-    LED->>RC: PostingProcessedEvent [Kafka ledger-posting-results]
-    RC->>XWF: postingResult, cooldown restarts, address released at its close [Temporal signal]
-    G->>GAPI: POST refund-address [HTTP]
-    GAPI-->>G: refund state ADDRESS_HELD
-    OP->>OAPI: POST /ops/v1/exchanges/id/held-refund-address, RELEASE [HTTP]
-    OAPI->>XWF: changed, through the outbox [Temporal signal]
-    XWF->>ACT: screen the address, then REFUND_FROM_HOLDING, ref exchangeId:Xhash:CLAIM:1 [Temporal Activity]
-    ACT->>TX: RequestTransferCommand REFUND_FROM_HOLDING [Kafka custody.transfer-requests.v1]
-    TX->>RC: TransferSettledEvent, then the CLAIMED Posting [Kafka custody.transfer-results.v1]
-  end
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `alt` / `else` | Address before the holding move, or the move and a later claim |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| `alt` frame | Address before the holding move, or the move and a later claim |
 | `ADDRESS_HELD` | After any move, a Guest's address waits for an operator's release |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity |
+| 2 | Stage `REFUND_ADDRESS_MISSING`; the Exchange reads Refund Pending |
+| 3 | `POST /v1/guest/exchanges/{id}/refund-address` (HTTP) |
+| 4 | Temporal signal for each waiting record, through the outbox |
+| 5 | Temporal Activity: screen and refund from the Deposit Address as in 14.1 |
+| 6 | Temporal Activity |
+| 7 | Kafka `custody.transfer-requests.v1`, reference `exchangeId:Xhash:HOLD:1` |
+| 8 | Kafka `custody.transfer-results.v1` |
+| 9 | Temporal signal |
+| 10 | Temporal Activity; requests reference `exchangeId:Xhash:HELD:1` |
+| 11 | Kafka `ledger-posting-requests`: `HOLDING_WALLET to CUSTODY` |
+| 12 | Kafka `ledger-posting-results` |
+| 13 | Temporal signal; the cooldown restarts and the address is released at its close |
+| 14 | `POST` refund-address (HTTP) |
+| 16 | `POST /ops/v1/exchanges/{id}/held-refund-address`, `RELEASE` (HTTP) |
+| 17 | Temporal signal, through the outbox |
+| 18 | Temporal Activity, reference `exchangeId:Xhash:CLAIM:1` |
+| 19 | `RequestTransferCommand` `REFUND_FROM_HOLDING`, Kafka `custody.transfer-requests.v1` |
+| 20 | Kafka `custody.transfer-results.v1` |
 
 **Narrative.** With no Refund Address on file the record waits, and the Exchange reads Refund Pending on top of its own Status. One Refund Address, from the Guest or an operator, serves every waiting record. After the holding-move delay, 7 days by default, a deposit worth more than twice the fee moves to the holding wallet. Its Posting settles the move, restarts the cooldown and lets the address go at its close. A Guest's address given after the move is held until an operator releases it. Then the address is screened and the refund is sent from the holding wallet.
 

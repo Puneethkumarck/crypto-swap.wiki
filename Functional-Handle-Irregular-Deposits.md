@@ -10,120 +10,32 @@ The process is drawn in two parts: **A** sorts the deposit and handles late and 
 
 ## Part A: sort, late and Unassigned deposits
 
-```mermaid
-flowchart TD
-  classDef actor fill:#fff,stroke:#333,stroke-width:2px
-  classDef manual fill:#fde68a,stroke:#92400e
-  classDef auto fill:#bfdbfe,stroke:#1e40af
-  classDef data fill:#bbf7d0,stroke:#166534
-  classDef constraint fill:#fecaca,stroke:#991b1b,stroke-dasharray:4
-  classDef connect fill:#e9d5ff,stroke:#6b21a8
+![P5 part A as numbered steps in lanes: Sender, system, data, rules, other processes](img/fn_handle_irregular_deposits_1.svg)
 
-  CPI1{{"From P3 Execute an Exchange<br/>[Connection point]<br/>Deposit not taken by the Exchange"}}:::connect
-  S1["Sort the deposit by address, Asset and the Exchange's Stage<br/>[System action]"]:::auto
-  C1["Late-deposit window: 7 days after the deadline by default<br/>[Constraint]"]:::constraint
-  CPO1{{"To P3 Execute an Exchange<br/>[Connection point]<br/>Late deposit"}}:::connect
-  CPB{{"To part B<br/>[Connection point]<br/>Extra or Cooldown deposit"}}:::connect
-  S2["Record an Unassigned deposit<br/>[System action]"]:::auto
-  S3["Post it as owed to unknown senders once confirmed<br/>[System action]"]:::auto
-  D1[/"Unassigned deposit<br/>[Data element]"/]:::data
-  CPO2{{"To P7 Operate<br/>[Connection point]<br/>Deposit to return, pending Write-off"}}:::connect
-  CPI2{{"From P7 Operate<br/>[Connection point]<br/>Return order with destination"}}:::connect
-  S4["Screen the destination, send the deposit less its fee, post the return<br/>[System action]"]:::auto
-  C2["Dropped after the return went out: a pending Write-off<br/>[Constraint]"]:::constraint
-  X1(["Sender<br/>[Persona: external, unknown]<br/>Whoever sent the coins"]):::actor
-  A1["Receive the returned coins<br/>[User action]"]:::manual
-
-  CPI1 --> S1
-  C1 -.- S1
-  S1 -- "Expired, inside the window, first deposit" --> CPO1
-  S1 -- "address held by an Exchange" --> CPB
-  S1 -- "no Exchange holds the address" --> S2
-  S2 --> S3
-  S3 --> D1
-  D1 --> CPO2
-  CPI2 --> S4
-  C2 -.- S4
-  S4 -- "dropped after return" --> CPO2
-  S4 --> A1
-  X1 --> A1
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, white, thick border | Persona |
-| Rectangle, amber | User action (manual) |
-| Rectangle, blue | System action (automatic) |
-| Parallelogram, green | Data element |
-| Rectangle, red, dashed border | Constraint |
-| Hexagon, purple | Connection point: data handed to or from another process, or between parts A and B |
-| Solid arrow | Process flow; a label names the branch taken |
-| Dotted arrow `reference` | Reference data read when the step runs |
-| Dotted line, no head | Constraint attached to a step |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| "If …" at the start of a card | The step or exit runs only on that branch; cards stacked in one column with "If" are alternatives |
+| Purple `FROM` card | Connection point: data handed in from another process or part, at the step in its column |
+| Purple `NEXT` card | Connection point: data handed on to another process or part; one without a number is a side exit on the branch it names |
 
 
 ## Part B: Extra and Cooldown deposits
 
-```mermaid
-flowchart TD
-  classDef actor fill:#fff,stroke:#333,stroke-width:2px
-  classDef manual fill:#fde68a,stroke:#92400e
-  classDef auto fill:#bfdbfe,stroke:#1e40af
-  classDef data fill:#bbf7d0,stroke:#166534
-  classDef constraint fill:#fecaca,stroke:#991b1b,stroke-dasharray:4
-  classDef connect fill:#e9d5ff,stroke:#6b21a8
+![P5 part B as numbered steps in lanes: Guest, system, data, rules, other processes](img/fn_handle_irregular_deposits_2.svg)
 
-  CPA{{"From part A<br/>[Connection point]<br/>Extra or Cooldown deposit"}}:::connect
-  S1["Record the Extra deposit, start its own Workflow, post it as owed to the Guest<br/>[System action]"]:::auto
-  C1["While an Extra deposit is open, or a Cooldown deposit is under review, the Exchange shows Verifying<br/>[Constraint]"]:::constraint
-  S2["Screen the Cooldown deposit<br/>[System action]"]:::auto
-  S3["Screen the Refund Address on file again and refund the deposit<br/>[System action]"]:::auto
-  S4["Wait in Refund Pending for a Refund Address<br/>[System action]"]:::auto
-  G(["Guest<br/>[Persona: external]<br/>Swaps one coin for another, no account"]):::actor
-  A1["Give a Refund Address on the status page<br/>[User action]"]:::manual
-  C2["Holding-move delay, 7 days by default; only if worth twice the network fee<br/>[Constraint]"]:::constraint
-  S5["Move the deposit to the holding wallet and release the Deposit Address<br/>[System action]"]:::auto
-  D1[/"Claim on the holding wallet, never expires<br/>[Data element]"/]:::data
-  S6["Refund from the holding wallet once the Operator releases the address<br/>[System action]"]:::auto
-  S7["Restart the Deposit Address cooldown<br/>[System action]"]:::auto
-  CPO1{{"To P7 Operate<br/>[Connection point]<br/>Extra deposit to return or close, held Cooldown deposit, late Refund Address"}}:::connect
-  CPI1{{"From P7 Operate<br/>[Connection point]<br/>Return, close, review decision, released address"}}:::connect
-  CPO2{{"To P6 Notify the Guest<br/>[Connection point]<br/>Status change"}}:::connect
-  CPI2{{"From P6 Notify the Guest<br/>[Connection point]<br/>Action token"}}:::connect
-
-  CPA --> S1
-  C1 -.- S1
-  S1 -- "another Asset, or the Exchange in progress" --> CPO1
-  S1 -- "own Asset, Exchange done: Cooldown deposit" --> S2
-  S2 -- "hold or refuse" --> CPO1
-  S2 -- "proceed, Refund Address on file" --> S3
-  S2 -- "proceed, none on file" --> S4
-  S4 --> CPO2
-  CPI2 -.->|reference| A1
-  G --> A1
-  A1 -- "before the move" --> S3
-  C2 -.- S4
-  S4 -- "delay passed" --> S5
-  S5 --> D1
-  A1 -- "after the move" --> CPO1
-  CPI1 --> S6
-  D1 --> S6
-  CPI1 -- "refund or return" --> S3
-  S3 --> S7
-  S6 --> S7
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, white, thick border | Persona |
-| Rectangle, amber | User action (manual) |
-| Rectangle, blue | System action (automatic) |
-| Parallelogram, green | Data element |
-| Rectangle, red, dashed border | Constraint |
-| Hexagon, purple | Connection point: data handed to or from another process, or between parts A and B |
-| Solid arrow | Process flow; a label names the branch taken |
-| Dotted arrow `reference` | Reference data read when the step runs |
-| Dotted line, no head | Constraint attached to a step |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| "If …" at the start of a card | The step or exit runs only on that branch; cards stacked in one column with "If" are alternatives |
+| Purple `FROM` card | Connection point: data handed in from another process or part, at the step in its column |
+| Purple `NEXT` card | Connection point: data handed on to another process or part; one without a number is a side exit on the branch it names |
 
 ## Narrative
 

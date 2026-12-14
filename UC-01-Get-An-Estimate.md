@@ -13,53 +13,36 @@
 
 ## Sequence
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  participant FORM as Exchange Form
-  participant GAPI as Guest API
-  participant EST as Estimator
-  participant VAPI as Internal Venue API
-  participant BA as Binance Adapter
-  participant BN as Binance
-
-  G->>FORM: open the form, pick send and receive Assets
-  FORM->>GAPI: GET /v1/guest/assets and /v1/guest/pairs [HTTPS]
-  GAPI-->>FORM: 4 Assets with network and decimals, 12 pairs, no Venue call
-  FORM->>GAPI: GET /v1/guest/limits send receive [HTTPS]
-  GAPI-->>FORM: LimitsResponse minimum and maximum, from the same venue terms read as steps 10 to 14
-  loop each time the Guest changes the amount or side
-    G->>FORM: type an amount on the send or receive side
-    FORM->>GAPI: GET /v1/guest/estimates send receive side amount [HTTPS]
-    GAPI->>GAPI: check pair, side and Asset decimals, refuse with 400 before any Venue call
-    GAPI->>EST: estimate pair and entered amount
-    EST->>VAPI: GET /internal/v1/quotes send receive [HTTP, Service Clients]
-    VAPI->>BA: market pair and withdrawal fee of the receive Asset
-    BA->>BN: GET /api/v3/ticker/price, /api/v3/exchangeInfo, /sapi/v1/asset/tradeFee, /sapi/v1/capital/config/getall [HTTPS]
-    BN-->>BA: price, LOT_SIZE and NOTIONAL limits, fee rate, withdrawal fee
-    VAPI-->>EST: VenueQuoteResponse price, Venue fee rate, Venue minimum and maximum, network fee
-    EST->>EST: Pricing with the Margin, minimum covers the network fee, receive rounded down
-    alt amount within the limits
-      GAPI-->>FORM: 200 EstimateResponse send amount, receive amount, minimum, maximum
-      FORM-->>G: Estimate shown as probable, not guaranteed
-    else outside the limits or a malformed amount
-      GAPI-->>FORM: 400 with its CSW-EXC code, no amount
-    else Venue unavailable, venue-service 5xx, unreachable or past its 10 s budget
-      GAPI-->>FORM: 503 CSW-EXC-0012, the Guest may retry
-    else venue-service 4xx or an answer that is not usable
-      GAPI-->>FORM: 500 CSW-EXC-0500, logged at ERROR
-    end
-  end
-```
+![UC-01: the Guest gets an Estimate, as 20 numbered steps](img/uc01_get_an_estimate.svg)
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: HTTP request or in-process call |
-| `-->>` | Reply |
-| `[HTTPS]` | From the Guest's browser through the ingress, one origin with the website (ADR-0023) |
-| `[HTTP, Service Clients]` | exchange-service's OpenFeign client to an `/internal/v1/**` route, admitted by the private network (ADR-0017) |
-| Self-call | Work inside one component, no message leaves it |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+
+| Step | Detail |
+|---|---|
+| 1 | The Guest picks the send and receive Assets |
+| 2–3 | `GET /v1/guest/assets` and `GET /v1/guest/pairs`; 4 Assets with network and decimals, 12 pairs, no Venue call |
+| 2, 4, 7 | HTTPS from the Guest's browser through the ingress, one origin with the website (ADR-0023) |
+| 4–5 | `GET /v1/guest/limits` with send and receive; `LimitsResponse` minimum and maximum, from the same venue terms read as steps 10 to 14 |
+| 6 | An amount on the send or receive side |
+| 7 | `GET /v1/guest/estimates` with send, receive, side and amount |
+| 8 | Pair, side and Asset decimals are checked; a bad request is refused with 400 before any Venue call |
+| 10 | `GET /internal/v1/quotes` with send and receive, over HTTP: exchange-service's Service Clients, its OpenFeign client to an `/internal/v1/**` route, admitted by the private network (ADR-0017) |
+| 11 | The market pair, and the withdrawal fee of the receive Asset |
+| 12 | HTTPS: `GET /api/v3/ticker/price`, `/api/v3/exchangeInfo`, `/sapi/v1/asset/tradeFee`, `/sapi/v1/capital/config/getall` |
+| 13 | Price, `LOT_SIZE` and `NOTIONAL` limits, fee rate, withdrawal fee |
+| 14 | `VenueQuoteResponse`: price, Venue fee rate, Venue minimum and maximum, network fee |
+| 15 | `Pricing` with the Margin; the minimum covers the network fee; the receive amount is rounded down |
+| 16–17 | 200 `EstimateResponse`: send amount, receive amount, minimum, maximum. The form shows it as probable, not guaranteed |
+| 18 | Outside the limits or a malformed amount: 400 with its `CSW-EXC` code |
+| 19 | Venue unavailable, venue-service 5xx, unreachable or past its 10 s budget: 503 `CSW-EXC-0012` |
+| 20 | venue-service 4xx or an answer that is not usable: 500 `CSW-EXC-0500` |
 
 ## Narrative
 

@@ -4,58 +4,14 @@
 
 Observed in the specs `guest-estimate`, `exchange-form` and `venue-quote`, and in `website/src/exchange/ExchangeForm.tsx`.
 
-```mermaid
-flowchart TD
-  classDef actor fill:#fff,stroke:#333,stroke-width:2px
-  classDef manual fill:#fde68a,stroke:#92400e
-  classDef auto fill:#bfdbfe,stroke:#1e40af
-  classDef data fill:#bbf7d0,stroke:#166534
-  classDef constraint fill:#fecaca,stroke:#991b1b,stroke-dasharray:4
-  classDef connect fill:#e9d5ff,stroke:#6b21a8
+![P1 Get an Estimate as numbered steps in four lanes: Guest, system, data, rules](img/fn_get_an_estimate.svg)
 
-  G(["Guest<br/>[Persona: external]<br/>Wants to swap one coin for another"]):::actor
-  A1["Open the exchange form<br/>[User action]"]:::manual
-  S1["List supported Assets and pairs<br/>[System action]"]:::auto
-  D1[/"Assets and pairs<br/>[Data element]"/]:::data
-  A2["Pick a pair and enter an amount on either side<br/>[User action]"]:::manual
-  D2[/"Pair and amount<br/>[Data element]"/]:::data
-  S2["Get Venue terms for the pair<br/>[System action]"]:::auto
-  D3[/"Venue terms: price, limits, Venue fee, network fee<br/>[Data element]"/]:::data
-  S3["Build the Estimate with the Margin in the rate<br/>[System action]"]:::auto
-  D4[/"Margin<br/>[Data element: configuration]"/]:::data
-  D5[/"Estimate with minimum and maximum<br/>[Data element]"/]:::data
-  C1["Floating rate only: the Estimate is not a guarantee, no fee shown apart (ADR-0003)<br/>[Constraint]"]:::constraint
-  C2["Amount outside the pair's minimum or maximum: no Estimate, the limits are shown<br/>[Constraint]"]:::constraint
-  A3["Read the Estimate and the limits<br/>[User action]"]:::manual
-  CP1{{"To P2 Create an Exchange<br/>[Connection point]<br/>Estimate"}}:::connect
-
-  G --> A1
-  A1 --> S1
-  S1 --> D1
-  D1 --> A2
-  A2 --> D2
-  D2 --> S2
-  S2 --> D3
-  D3 --> S3
-  D4 -.->|reference| S3
-  S3 --> D5
-  C1 -.- S3
-  C2 -.- S3
-  D5 --> A3
-  A3 --> CP1
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, white, thick border | Persona |
-| Rectangle, amber | User action (manual) |
-| Rectangle, blue | System action (automatic) |
-| Parallelogram, green | Data element |
-| Rectangle, red, dashed border | Constraint |
-| Hexagon, purple | Connection point: data handed to or from another process |
-| Solid arrow | Process flow |
-| Dotted arrow `reference` | Reference data read when the step runs |
-| Dotted line, no head | Constraint attached to a step |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
 
 ## Narrative
 

@@ -15,56 +15,39 @@
 
 The action shown is giving a Refund Address; approving or declining a new Estimate follows the same admission and is drawn in UC-06.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  participant TR as Tracker
-  participant SP as Status Page
-  participant GAPI as Guest API
-  participant TOK as Action Tokens
-  participant CAPI as Internal Custody API
-  participant OAPI as Internal Compliance API
-  participant OUT as Exchange Outbox
-  participant WF as Exchange Workflow
-
-  G->>TR: open /track, paste an Exchange ID or private link, or pick a kept Exchange
-  TR->>TR: parseTrackerEntry, list Exchanges kept in this browser's localStorage
-  TR-->>G: go to /exchanges/:exchangeId, with the secret fragment when the entry had one
-  G->>SP: page opens
-  SP->>SP: useActionSecret, fragment secret, else the kept secret, else none
-  loop every 10 s while the Exchange can still change
-    SP->>GAPI: GET /v1/guest/exchanges/:exchangeId [HTTPS]
-    GAPI-->>SP: ExchangeResponse Status, delayed, deposit, payout or refund, approval, later deposits
-    SP-->>G: the Status view, such as deposit instructions, confirmations or the payout hash
-  end
-  alt no action secret held
-    SP-->>G: read-only page, an action asks for the private link
-  else secret held and Refund Pending asks for a Refund Address
-    G->>SP: enter a Refund Address
-    SP->>GAPI: POST /v1/guest/exchanges/:exchangeId/refund-address Idempotency-Key, address, action secret [HTTPS]
-    GAPI->>TOK: admits, the secret's hash against the Exchange's hash and tokens issued in the last 7 days
-    alt not admitted
-      GAPI-->>SP: 403 CSW-EXC-0030, nothing changes
-    else admitted and an address is wanted
-      GAPI->>CAPI: POST /internal/v1/address-validations Refund Address, send Asset [HTTP]
-      GAPI->>OAPI: POST /internal/v1/screenings/recipient-address reference exchangeId:REFUND_ADDRESS:G-hash [HTTP]
-      GAPI->>OUT: Refund Address saved, RefundAddressSignalEntry [outbox row, same MySQL transaction]
-      GAPI-->>SP: 200 ExchangeResponse
-      OUT-->>WF: signal refundAddressGiven [Temporal]
-    end
-  end
-```
+![UC-03: the Guest follows an Exchange and gives a Refund Address, as 18 numbered steps](img/uc03_follow_an_exchange.svg)
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: HTTP request or in-process call |
-| `-->>` | Reply, or an asynchronous Temporal signal |
-| `[HTTPS]` | From the browser through the ingress, on the same origin as the website (ADR-0023) |
-| `[HTTP]` | exchange-service's Service Clients to an `/internal/v1/**` route |
-| `[outbox row]` | Written with the change; the Exchange Outbox relays it to Temporal after commit |
-| `G-hash` | `G` for a Guest-given address and the first 16 hex of SHA-256 of the key and address |
-| `:exchangeId` | Path placeholder; Mermaid text cannot hold braces |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Dashed bar from the Exchange Outbox | An asynchronous Temporal signal, sent after commit |
+
+| Step | Detail |
+|---|---|
+| 1 | Open `/track`; paste an Exchange ID or private link, or pick a kept Exchange |
+| 2 | `parseTrackerEntry`; lists the Exchanges kept in this browser's `localStorage` |
+| 3 | `/exchanges/:exchangeId`, with the secret fragment when the entry had one. `:exchangeId` stands for the Exchange ID |
+| 5 | `useActionSecret`: the fragment's secret, else the kept secret, else none |
+| 6 | `GET /v1/guest/exchanges/:exchangeId` |
+| 6, 11 | HTTPS from the browser through the ingress, on the same origin as the website (ADR-0023) |
+| 7 | `ExchangeResponse`: Status, delayed, deposit, payout or refund, approval, later deposits |
+| 8 | Such as deposit instructions, confirmations or the payout hash |
+| 9 | An action asks for the private link |
+| 10 | Refund Pending asks for a Refund Address |
+| 11 | `POST /v1/guest/exchanges/:exchangeId/refund-address` with `Idempotency-Key`, address and action secret |
+| 12 | Admits by the secret's hash against the Exchange's hash and the action tokens issued in the last 7 days |
+| 13 | 403 `CSW-EXC-0030` |
+| 14 | `POST /internal/v1/address-validations` with the Refund Address and the send Asset |
+| 14–15 | HTTP: exchange-service's Service Clients to an `/internal/v1/**` route |
+| 15 | `POST /internal/v1/screenings/recipient-address`, reference `exchangeId:REFUND_ADDRESS:G-hash`. `G` marks a Guest-given address; the hash is the first 16 hex of SHA-256 of the key and address |
+| 16 | Refund Address saved and a `RefundAddressSignalEntry` outbox row written, in the same MySQL transaction; the Exchange Outbox relays it to Temporal after commit |
+| 17 | 200 `ExchangeResponse` |
+| 18 | Temporal signal `refundAddressGiven` |
 
 ## Narrative
 

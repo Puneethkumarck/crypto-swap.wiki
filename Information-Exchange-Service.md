@@ -12,257 +12,42 @@ exchange-service owns 18 domain tables. They fall into five groups:
 - **Operator records:** `exchange_operator_action`.
 - **Records beside the Exchange:** Unassigned deposits and Write-offs, each with its history and order tables.
 
-```mermaid
-erDiagram
-  EXCHANGE ||--|{ EXCHANGE_STAGE_HISTORY : "records every Stage"
-  EXCHANGE ||--o{ EXCHANGE_EXTRA_DEPOSIT : "holds Extra deposits"
-  EXCHANGE ||--o{ EXCHANGE_ACTION_TOKEN : "issues"
-  EXCHANGE ||--o{ EXCHANGE_NOTICE : "was sent"
-  EXCHANGE ||--o{ EXCHANGE_ACTION_LINK_REISSUE : "reissued by operator"
-  EXCHANGE_CREATION_REQUEST |o..o| EXCHANGE : "names public_id, no FK"
-  EXCHANGE |o..o{ EXCHANGE_WRITE_OFF : "names public_id, no FK"
-  EXCHANGE |o..o{ EXCHANGE_OPERATOR_ACTION : "subject, no FK"
-  EXCHANGE_CREATION_PAUSE ||--|{ EXCHANGE_CREATION_PAUSE_HISTORY : "records every status"
-  EXCHANGE_UNASSIGNED_DEPOSIT ||--|{ EXCHANGE_UNASSIGNED_DEPOSIT_HISTORY : "records every status"
-  EXCHANGE_UNASSIGNED_DEPOSIT ||--o{ EXCHANGE_UNASSIGNED_DEPOSIT_RETURN_ORDER : "operator asks return"
-  EXCHANGE_UNASSIGNED_DEPOSIT ||--o{ EXCHANGE_UNASSIGNED_DEPOSIT_POSTING_RETRY : "operator retries Posting"
-  EXCHANGE_UNASSIGNED_DEPOSIT |o..o{ EXCHANGE_WRITE_OFF : "same deposit_address, no FK"
-  EXCHANGE_WRITE_OFF ||--|{ EXCHANGE_WRITE_OFF_HISTORY : "records every status"
-  EXCHANGE_WRITE_OFF ||--o{ EXCHANGE_WRITE_OFF_ORDER : "operator approves rejects retries"
-
-  EXCHANGE {
-    string id PK "time-ordered, internal"
-    string public_id UK "the Exchange ID"
-    string channel UK "unique with idempotency_key"
-    string idempotency_key UK "unique with channel"
-    string send_asset
-    string receive_asset
-    string side
-    decimal send_amount
-    decimal receive_amount "Estimate at creation"
-    string recipient_address
-    string refund_address "nullable"
-    string email "nullable"
-    string action_secret_hash "ADR-0009"
-    string deposit_address
-    datetime deposit_deadline
-    datetime created_at
-    string stage "copy of last history entry"
-    bigint version "optimistic lock"
-    json deposit "V2, the Exchange's own deposit"
-    json deposit_candidates "V23, unconfirmed same-Asset transfers"
-    json sweep "V6"
-    json venue_orders "V7, array, one per Venue Order"
-    json payout "V8"
-    string refund_reason "V9"
-    json refund "V9"
-    json approval "V12"
-    json review "V18"
-    json holding_move "V17"
-    json venue_return "V20"
-    json recovery_orders "V20"
-    json refused_postings "V20, refused references"
-    json refund_address_orders "V14"
-    json held_refund_address_orders "V22"
-    string held_refund_address "V20"
-    string refund_address_idempotency_key "V11"
-    json refund_screening "V28"
-    json deposit_address_cooldown "V16"
-    string creation_ip_key "V10, HMAC of IP"
-    int open_extra_deposits "V23, Verifying overlay count"
-    int refund_pending_extra_deposits "V26, Refund Pending overlay count"
-    string deposit_transaction_hash "generated from deposit"
-    string sweep_transaction_hash "generated"
-    string payout_transaction_hash "generated"
-    string refund_transaction_hash "generated"
-    string holding_move_transaction_hash "generated"
-    string venue_return_transaction_hash "generated"
-  }
-  EXCHANGE_STAGE_HISTORY {
-    string exchange_id PK, FK "exchange.id"
-    int position PK
-    string stage
-    datetime changed_at
-    string changed_by
-    string reason
-  }
-  EXCHANGE_EXTRA_DEPOSIT {
-    string exchange_id PK, FK "exchange.id"
-    int position PK
-    string public_id UK
-    string kind "IRREGULAR or COOLDOWN"
-    string transfer_id UK "vendor transfer, unique per Exchange"
-    string transaction_hash
-    decimal amount
-    string asset
-    int confirmations
-    int required_confirmations
-    boolean below_minimum
-    boolean result_delayed
-    datetime first_seen_at
-    datetime dropped_at
-    datetime awaiting_address_since
-    string status
-    string held_on "screening reference"
-    json status_history
-    json orders
-    json review_actions
-    json deposit_return
-    json holding_move
-    json holding_refund
-    json refund_screening
-  }
-  EXCHANGE_CREATION_REQUEST {
-    string id PK
-    string channel UK "unique with idempotency_key"
-    string idempotency_key UK
-    string payload_hash
-    string exchange_id "Exchange ID, set before the Exchange exists"
-  }
-  EXCHANGE_CREATION_ATTEMPT {
-    string id PK
-    string ip_key "HMAC-SHA256 of client IP"
-    datetime attempted_at
-  }
-  EXCHANGE_CREATION_PAUSE {
-    string id PK
-    string public_id UK
-    string scope UK "ALL or a pair such as BTC-ETH"
-    string status "PAUSED or RESUMED"
-    bigint version
-  }
-  EXCHANGE_CREATION_PAUSE_HISTORY {
-    string creation_pause_id PK, FK
-    int position PK
-    string status
-    datetime changed_at
-    string changed_by "operator"
-    string reason
-  }
-  EXCHANGE_OPERATOR_ACTION {
-    string id PK
-    string public_id UK
-    string operator
-    string action UK "unique with subject_type, subject, idempotency_key"
-    string subject_type UK
-    string subject UK "Exchange ID, pair, deposit or write-off ID"
-    string idempotency_key UK "V18, nullable"
-    string reason
-    datetime acted_at
-  }
-  EXCHANGE_ACTION_TOKEN {
-    string id PK
-    string exchange_id FK "exchange.id"
-    string token_hash UK
-    string purpose
-    datetime issued_at
-  }
-  EXCHANGE_NOTICE {
-    string exchange_id PK, FK "exchange.id"
-    string kind PK
-    string outcome "SENT or UNDELIVERABLE"
-    string message_id "Postmark message ID"
-    datetime recorded_at
-  }
-  EXCHANGE_ACTION_LINK_REISSUE {
-    string exchange_id PK, FK "exchange.id"
-    string idempotency_key PK
-    string email "address the operator typed"
-    string reason
-    datetime requested_at
-    string outcome
-    string message_id
-    datetime settled_at
-  }
-  EXCHANGE_UNASSIGNED_DEPOSIT {
-    string id PK
-    string public_id UK
-    string deposit_key UK "hash of transfer_id and deposit_address"
-    string transfer_id UK "unique with deposit_address"
-    string deposit_address UK
-    string transaction_hash
-    string asset
-    decimal amount
-    int confirmations
-    int required_confirmations
-    datetime first_seen_at
-    datetime dropped_at
-    string status
-    json deposit_return "latest return"
-    bigint version
-  }
-  EXCHANGE_UNASSIGNED_DEPOSIT_HISTORY {
-    string unassigned_deposit_id PK, FK
-    int position PK
-    string status
-    datetime changed_at
-    string changed_by
-    string reason
-  }
-  EXCHANGE_UNASSIGNED_DEPOSIT_RETURN_ORDER {
-    string unassigned_deposit_id PK, FK
-    int position PK
-    string idempotency_key UK "unique per deposit"
-    string destination_address
-    string reason
-    string requested_by
-  }
-  EXCHANGE_UNASSIGNED_DEPOSIT_POSTING_RETRY {
-    string unassigned_deposit_id PK, FK
-    int position PK
-    string idempotency_key UK "unique per deposit"
-    string posting "DEPOSIT or RETURN"
-    int return_attempt
-    string reason
-    string requested_by
-  }
-  EXCHANGE_WRITE_OFF {
-    string id PK
-    string public_id UK
-    string origin UK "what caused the loss"
-    string exchange_id "Exchange ID, nullable"
-    string deposit_address "nullable, one of the two set"
-    string asset
-    decimal amount
-    string credited_account "Ledger account the coins left"
-    string reason
-    datetime created_at
-    string status
-    bigint version
-  }
-  EXCHANGE_WRITE_OFF_HISTORY {
-    string write_off_id PK, FK
-    int position PK
-    string status
-    datetime changed_at
-    string changed_by
-    string reason
-  }
-  EXCHANGE_WRITE_OFF_ORDER {
-    string write_off_id PK, FK
-    int position PK
-    string idempotency_key UK "unique per write-off"
-    string action "APPROVE, REJECT or RETRY"
-    string reason
-    string requested_by
-  }
-```
+![exchange-service tables: the Exchange aggregate, Guest access, Creation guard, operator actions, Unassigned deposits and Write-offs](img/info_exchange_service.svg)
 
 ## Legend
 
 | Notation | Meaning |
 |---|---|
-| `PK` | Primary key column. Two `PK` lines in one table form a composite key. |
-| `FK` | A foreign key the migration declares. Every FK here cascades on delete. |
-| `PK, FK` | Part of the primary key and also a foreign key to the parent. |
-| `UK` | Part of a unique constraint. The comment names the other columns of a composite one. |
-| `json` | A MySQL `JSON` column. It holds a child value of the aggregate, not a separate table. |
-| Solid line | A declared foreign key. |
-| Dashed line | A reference by value with no foreign key. |
-| `\|\|--\|{` | One parent, one or more children. A history always has its first entry. |
-| `\|\|--o{` | One parent, zero or more children. |
-| `\|o..o{` | Zero or one on the left, zero or more on the right, no FK. |
-| "generated" | A `GENERATED ALWAYS ... STORED` column, copied out of a JSON column so it can be indexed. |
+| Card | One table; the header names it, the line under it says what a row is |
+| Key icon | Primary key (bold) or unique key (`UK`) |
+| Coloured `→ TABLE` tag | Foreign key to that table, in that table's colour |
+| `?` after a type | Nullable |
+| `UK` with "with `column`" | Part of a composite unique constraint with the named columns |
+| Text after `·` | What the column holds, or the migration that added it |
+| "Primary key: … + …" | A composite primary key: the `→` column and the column with the key icon. Every FK here cascades on delete |
+| `json` | A MySQL `JSON` column. It holds a child value of the aggregate, not a separate table |
+| "generated" | A `GENERATED ALWAYS ... STORED` column, copied out of a JSON column so it can be indexed |
+| Colour | One group: blue for the Exchange aggregate, teal for Guest access, grey for the Creation guard, yellow for operator records, green for Unassigned deposits, red for Write-offs |
+
+### Relationships
+
+| From | To | Cardinality | Kind |
+|---|---|---|---|
+| `exchange` | `exchange_stage_history` | One or more: records every Stage, a history always has its first entry | Declared FK |
+| `exchange` | `exchange_extra_deposit` | Zero or more: holds Extra deposits | Declared FK |
+| `exchange` | `exchange_action_token` | Zero or more: issues | Declared FK |
+| `exchange` | `exchange_notice` | Zero or more: was sent | Declared FK |
+| `exchange` | `exchange_action_link_reissue` | Zero or more: reissued by operator | Declared FK |
+| `exchange_creation_request` | `exchange` | Zero or one to zero or one: names `public_id` | By value, no FK |
+| `exchange` | `exchange_write_off` | Zero or one to zero or more: names `public_id` | By value, no FK |
+| `exchange` | `exchange_operator_action` | Zero or one to zero or more: the subject | By value, no FK |
+| `exchange_creation_pause` | `exchange_creation_pause_history` | One or more: records every status | Declared FK |
+| `exchange_unassigned_deposit` | `exchange_unassigned_deposit_history` | One or more: records every status | Declared FK |
+| `exchange_unassigned_deposit` | `exchange_unassigned_deposit_return_order` | Zero or more: operator asks return | Declared FK |
+| `exchange_unassigned_deposit` | `exchange_unassigned_deposit_posting_retry` | Zero or more: operator retries Posting | Declared FK |
+| `exchange_unassigned_deposit` | `exchange_write_off` | Zero or one to zero or more: same `deposit_address` | By value, no FK |
+| `exchange_write_off` | `exchange_write_off_history` | One or more: records every status | Declared FK |
+| `exchange_write_off` | `exchange_write_off_order` | Zero or more: operator approves, rejects, retries | Declared FK |
 
 Types are simplified: `string` is `CHAR` or `VARCHAR`, `decimal` is `DECIMAL(38, 18)` (ADR-0013: every crypto amount sits beside its Asset), `datetime` is `TIMESTAMP(6)`.
 

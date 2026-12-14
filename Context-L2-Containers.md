@@ -4,87 +4,17 @@
 
 The services are split only where there is an outside vendor or an audit boundary (ADR-0008). Each service owns its own MySQL database. They talk asynchronously through Kafka via each publisher's transactional outbox (ADR-0014), plus a few synchronous reads under `/internal/v1/**` that only the private network admits (ADR-0017).
 
-```mermaid
-flowchart TB
-  classDef person fill:#e5e7eb,stroke:#374151,color:#111
-  classDef external fill:#f3f4f6,stroke:#6b7280,stroke-dasharray:4,color:#111
-  classDef container fill:#dbeafe,stroke:#1e3a8a,color:#111
-  classDef infra fill:#fef3c7,stroke:#92400e,color:#111
-  classDef tier fill:#ffffff,stroke:#cbd5e1,color:#334155
+![crypto-swap containers as six layers: people, front door, applications, platform, domain services, outside world](img/ctx_l2_containers.svg)
 
-  subgraph T1["1 · People"]
-    direction LR
-    G(["Guest<br/>[Persona]"]):::person
-    O(["Operator<br/>[Persona]"]):::person
-  end
-
-  subgraph T2["2 · Front door — one origin"]
-    ING["Ingress<br/>[nginx]<br/>forwards public routes only"]:::infra
-  end
-
-  subgraph T3["3 · Applications"]
-    direction LR
-    WEB["website<br/>[Next.js]<br/>form, status, tracker"]:::container
-    EX["exchange-service<br/>[Spring Boot · MySQL]<br/>Guest API, Ops API, Estimator,<br/>Workflow, Notifier, Outbox"]:::container
-  end
-
-  subgraph T4["4 · Platform"]
-    direction LR
-    TMP["Temporal<br/>[workflow engine]<br/>durable timers"]:::infra
-    K[("Kafka<br/>[broker]<br/>requests and results")]:::infra
-  end
-
-  subgraph T5["5 · Domain services — each owns its MySQL database"]
-    direction LR
-    subgraph MM["Money movers"]
-      direction LR
-      CU["custody-service<br/>[Spring Boot]<br/>Deposit Addresses, transfers"]:::container
-      VE["venue-service<br/>[Spring Boot]<br/>terms, orders, withdrawals"]:::container
-    end
-    subgraph BC["Books and checks"]
-      direction LR
-      LE["ledger-service<br/>[Spring Boot]<br/>double-entry Postings"]:::container
-      CO["compliance-service<br/>[Spring Boot]<br/>proceed, hold or refuse"]:::container
-    end
-  end
-
-  subgraph T6["6 · Outside world — each vendor behind one service"]
-    direction LR
-    BG["BitGo<br/>[custody vendor]"]:::external
-    BN["Binance<br/>[Venue]"]:::external
-    DI["Didit<br/>[screening]"]:::external
-    PM["Postmark<br/>[email]"]:::external
-  end
-
-  T1 ~~~ T2 ~~~ T3 ~~~ T4 ~~~ T5 ~~~ T6
-
-  G -->|"1"| ING
-  ING -->|"2 pages"| WEB
-  ING -->|"3 /v1/guest"| EX
-  O -->|"4 /ops/v1"| EX
-  EX -->|"5 start, signal"| TMP
-  EX ==>|"6 requests"| K
-  K ==>|"7 commands"| T5
-  EX -.->|"8 sync reads"| T5
-  CU -->|"9"| BG
-  VE -->|"10"| BN
-  CO -->|"11"| DI
-  EX -->|"12"| PM
-
-  class T1,T2,T3,T4,T5,T6 tier
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Numbered tier box | One layer. Layers run top to bottom, and every arrow points down, from the element that starts the interaction to the one it uses |
-| Stadium, grey | Persona |
-| Rectangle, blue | Container we build (a service or the website) |
-| Rectangle or cylinder, amber | Platform we run but do not write (ingress, Temporal, Kafka) |
-| Dashed border, grey | External system |
-| Thin solid arrow | Synchronous call (HTTP, gRPC) |
-| Thick arrow | Asynchronous Kafka message through the sender's outbox; results come back the same way |
-| Dotted arrow | Synchronous read under `/internal/v1/**` |
-| Arrow number | The row in the flow table below |
+| Numbered band | One layer. Read top to bottom: each layer uses the one below it |
+| Box | An element: name, [type: technology], what it does |
+| Box directly under another | The lower box is what the upper one uses |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | Parts, routes or topics the element holds |
+| Dashed border | Outside the system |
+| Colour | Blue: ours, applications. Purple: platform. Green: money movers. Amber: books and checks. Teal: front door. Grey: people and vendors |
 
 | # | From → to | What it carries | Transport |
 |---|---|---|---|

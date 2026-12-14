@@ -4,77 +4,17 @@
 
 Observed in the specs `exchange-refund`, `refund-screening`, `exchange-approval` (decline and no answer), `exchange-review` (refund decision), `unclaimed-funds` and `deposit-address-cooldown`. A return of a deposit already swept to the Venue is an Operator's order in P7 ([operate.md](Functional-Operate)).
 
-```mermaid
-flowchart TD
-  classDef actor fill:#fff,stroke:#333,stroke-width:2px
-  classDef manual fill:#fde68a,stroke:#92400e
-  classDef auto fill:#bfdbfe,stroke:#1e40af
-  classDef data fill:#bbf7d0,stroke:#166534
-  classDef constraint fill:#fecaca,stroke:#991b1b,stroke-dasharray:4
-  classDef connect fill:#e9d5ff,stroke:#6b21a8
+![P4 Refund a deposit as numbered steps in lanes: Guest, system, data, rules, other processes](img/fn_refund_a_deposit.svg)
 
-  CPI1{{"From P3 Execute an Exchange<br/>[Connection point]<br/>Refund reason"}}:::connect
-  CPI2{{"From P7 Operate<br/>[Connection point]<br/>Refund decision, Refund Address"}}:::connect
-  CPI3{{"From P6 Notify the Guest<br/>[Connection point]<br/>Action token"}}:::connect
-  S1["Move the Exchange to its refund Stage<br/>[System action]"]:::auto
-  C1["Outside limits or refused: shows Failed while sent. Declined or unanswered: shows Refund Pending<br/>[Constraint]"]:::constraint
-  S2["Wait in Refund Pending for a Refund Address<br/>[System action]"]:::auto
-  G(["Guest<br/>[Persona: external]<br/>Swaps one coin for another, no account"]):::actor
-  A1["Give a Refund Address with the action secret or token<br/>[User action]"]:::manual
-  D1[/"Refund Address<br/>[Data element]"/]:::data
-  S3["Screen the Refund Address again<br/>[System action]"]:::auto
-  D2[/"Address screening decision<br/>[Data element]"/]:::data
-  S4["Read the network-fee estimate and work out the refund amount<br/>[System action]"]:::auto
-  C2["BTC and ETH less the network fee, USDT and USDC whole, no Margin; no larger than the fee: nothing sent<br/>[Constraint]"]:::constraint
-  C3["Holding-move delay, 7 days by default; only if worth twice the network fee; the claim never expires<br/>[Constraint]"]:::constraint
-  S8["Move the deposit to the holding wallet and release the Deposit Address<br/>[System action]"]:::auto
-  S5["Send the refund from custody, or from the holding wallet<br/>[System action]"]:::auto
-  D3[/"Refund transfer<br/>[Data element]"/]:::data
-  S6["Post the refund and its network fee; Status Refunded<br/>[System action]"]:::auto
-  A2["Receive the refund in own wallet<br/>[User action]"]:::manual
-  S7["Hold the Deposit Address through its cooldown, then release it<br/>[System action]"]:::auto
-  CPO1{{"To P6 Notify the Guest<br/>[Connection point]<br/>Status change"}}:::connect
-  CPO2{{"To P7 Operate<br/>[Connection point]<br/>Stopped refund"}}:::connect
-
-  CPI1 --> S1
-  CPI2 --> S1
-  C1 -.- S1
-  S1 -- "Refund Address on file" --> S3
-  S1 -- "none on file" --> S2
-  S2 --> CPO1
-  CPI3 -.->|reference| A1
-  G --> A1
-  S2 -- "before the move" --> A1
-  C3 -.- S8
-  S2 -- "delay passed" --> S8
-  S8 -- "address given after the move, held for an operator" --> CPO2
-  A1 --> D1
-  D1 --> S3
-  S3 --> D2
-  D2 -- "proceed" --> S4
-  D2 -- "hold or refuse" --> CPO2
-  CPI2 -- "another Refund Address, retry" --> S3
-  C2 -.- S4
-  S4 --> S5
-  S5 --> D3
-  D3 --> S6
-  D3 --> A2
-  S6 --> CPO1
-  S6 --> S7
-  S5 -- "failed or late" --> CPO2
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, white, thick border | Persona |
-| Rectangle, amber | User action (manual) |
-| Rectangle, blue | System action (automatic) |
-| Parallelogram, green | Data element |
-| Rectangle, red, dashed border | Constraint |
-| Hexagon, purple | Connection point: data handed to or from another process |
-| Solid arrow | Process flow; a label names the branch taken |
-| Dotted arrow `reference` | Reference data read when the step runs |
-| Dotted line, no head | Constraint attached to a step |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| "If …" at the start of a card | The step or exit runs only on that branch; cards stacked in one column with "If" are alternatives |
+| Purple `FROM` card | Connection point: data handed in from another process or part, at the step in its column |
+| Purple `NEXT` card | Connection point: data handed on to another process or part; one without a number is a side exit on the branch it names |
 
 ## Narrative
 

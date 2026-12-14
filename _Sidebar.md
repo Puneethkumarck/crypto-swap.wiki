@@ -82,3 +82,5 @@
 - [Location](Perspectives-Location)
 - [Performance And Scalability](Perspectives-Performance-And-Scalability)
 - [Security](Perspectives-Security)
+
+**[Diagrams](Diagrams)**

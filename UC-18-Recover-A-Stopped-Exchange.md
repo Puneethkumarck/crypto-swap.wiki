@@ -13,56 +13,33 @@ The diagram uses the payout as the stopped step. Every other step follows the sa
 
 ## 18.1 Wait timeout, then an operator's retry
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor OP as Operator
-  participant OAPI as Ops Console API
-  participant AUD as Operator Audit Trail
-  participant OBX as Exchange Outbox
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant WX as Withdrawal Executor
-  participant RC as Result Consumers
+![UC-18: a payout wait times out or fails, then an operator's retry moves the Exchange on, as 18 numbered steps](img/uc18_recover_a_stopped_exchange.svg)
 
-  WF->>ACT: request payout [Temporal Activity]
-  ACT->>WX: WithdrawCommand, ref exchangeId:PAYOUT_TRIGGERED [Kafka venue-withdraw-commands]
-  Note over WF: waits up to EXCHANGE_PAYOUT_TIMEOUT
-  alt no result in time
-    WF->>ACT: payoutTimedOut, PAYOUT_FAILED, stop recorded as a timeout, log at ERROR [Temporal Activity]
-  else failed result
-    WX->>RC: WithdrawalSettledEvent FAILED [Kafka venue-withdrawal-status-notifications]
-    RC->>WF: payoutSettled [Temporal signal]
-    WF->>ACT: PAYOUT_FAILED, stop recorded as a failure [Temporal Activity]
-  end
-  Note over WF: waits with no timeout for a late result or an order
-  OP->>OAPI: POST /ops/v1/exchanges/exchangeId/recovery, action RETRY, reason, Idempotency-Key [HTTP]
-  alt order not offered here, or an earlier one not carried out
-    OAPI-->>OP: 409 CSW-EXC-0037
-  else offered
-    OAPI->>AUD: order and RETRY_STEP action, one transaction
-    OAPI->>OBX: RecoverySignalEntry, same transaction
-    OAPI-->>OP: 200 Exchange view
-    OBX->>WF: recoveryOrdered [Temporal signal]
-    WF->>ACT: carry out the order [Temporal Activity]
-    alt stop came from a timeout
-      ACT->>WX: same WithdrawCommand, same ref exchangeId:PAYOUT_TRIGGERED [Kafka venue-withdraw-commands]
-    else stop came from a failure or refusal
-      ACT->>WX: WithdrawCommand rebuilt, ref exchangeId:PAYOUT_TRIGGERED:2 [Kafka venue-withdraw-commands]
-    end
-    WX->>RC: WithdrawalSettledEvent COMPLETED [Kafka venue-withdrawal-status-notifications]
-    RC->>WF: payoutSettled [Temporal signal]
-    WF->>ACT: apply the result, then the payout Posting (UC-09) [Temporal Activity]
-  end
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `actor` | A persona |
-| `participant` | A component from the [component map](Context-Component-Map) |
-| Same reference | The request may have landed, so the acting service's idempotency (and its claim, ADR-0022) stops a second send |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Same ref | The request may have landed, so the acting service's idempotency (and its claim, ADR-0022) stops a second send |
 | `:2` | The next attempt's reference after a refusal or failure, saved before it is published |
-| `[Temporal signal]` | Sent by the outbox relay after the transaction commits |
+
+| Step | Detail |
+|---|---|
+| 1, 3, 6, 13, 18 | [Temporal Activity] calls |
+| 2 | `WithdrawCommand`, ref `exchangeId:PAYOUT_TRIGGERED` [Kafka `venue-withdraw-commands`] |
+| 3 | `payoutTimedOut`: `PAYOUT_FAILED`, stop recorded as a timeout, logged at ERROR |
+| 4, 16 | `WithdrawalSettledEvent` [Kafka `venue-withdrawal-status-notifications`] |
+| 5, 12, 17 | [Temporal signal]; 12 is sent by the outbox relay after the transaction commits |
+| 6 | `PAYOUT_FAILED`, stop recorded as a failure |
+| 7 | `POST /ops/v1/exchanges/{exchangeId}/recovery`, action `RETRY`, reason, Idempotency-Key [HTTP] |
+| 8 | 409 `CSW-EXC-0037` |
+| 9–10 | The order, the `RETRY_STEP` operator action and the `RecoverySignalEntry` in one transaction |
+| 14 | Same `WithdrawCommand`, same ref `exchangeId:PAYOUT_TRIGGERED` [Kafka `venue-withdraw-commands`] |
+| 15 | `WithdrawCommand` rebuilt, ref `exchangeId:PAYOUT_TRIGGERED:2` [Kafka `venue-withdraw-commands`] |
+| 18 | Apply the result, then the payout Posting (UC-09) |
 
 **Narrative.** Every wait for a result has a timeout. When it passes, the Exchange stops in the step's `_FAILED` Stage, records the cause, and the guest read answers `delayed` true. The Workflow does not end and does not guess. A late result for the current reference is still applied and moves the Exchange on, and an order not yet carried out then lapses. An operator orders a `RETRY`, a `RETURN` or a `REFUND`. The order, its operator action and the Workflow signal commit together. After a timeout the retry republishes the same request under the same reference. After a failure or refusal it rebuilds the request from the Exchange as it is now and sends it under the next number.
 

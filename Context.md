@@ -20,37 +20,34 @@
 
 ## Map
 
-```mermaid
-flowchart LR
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef infra fill:#fde68a,stroke:#92400e
+![Map of the containers in four layers: website; exchange-service; custody-, venue-, ledger- and compliance-service; and Kafka underneath](img/ctx_readme.svg)
 
-  WEB["website<br/>[Container: Next.js 16]<br/>See l3-website.md"]:::container
-  EX["exchange-service<br/>[Container: Spring Boot]<br/>See l3-exchange-service.md"]:::container
-  CU["custody-service<br/>[Container: Spring Boot]<br/>See l3-custody-service.md"]:::container
-  VE["venue-service<br/>[Container: Spring Boot]<br/>See l3-venue-service.md"]:::container
-  LE["ledger-service<br/>[Container: Spring Boot]<br/>See l3-ledger-service.md"]:::container
-  CO["compliance-service<br/>[Container: Spring Boot]<br/>See l3-compliance-service.md"]:::container
-  K[("Kafka<br/>[Container: message broker]<br/>Request and result topics")]:::infra
-
-  WEB -- "/v1/guest requests [HTTPS via ingress]" --> EX
-  EX -- "Deposit Address, address checks, fees [HTTP /internal]" --> CU
-  EX -- "Venue terms, funding address [HTTP /internal]" --> VE
-  EX -- "Screening, review records [HTTP /internal]" --> CO
-  EX -- "Postings for Ops [HTTP /internal]" --> LE
-  EX <-- "Requests / results [Kafka]" --> K
-  K <-- "Requests / results [Kafka]" --> CU
-  K <-- "Requests / results [Kafka]" --> VE
-  K <-- "Requests / results [Kafka]" --> LE
-  K <-- "Requests / results [Kafka]" --> CO
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Rectangle, blue | Container we build; each has its own level 3 file |
-| Cylinder, amber | Platform container (Kafka) |
-| Solid arrow | The main flows between containers, drawn from the element that starts the call, as level 2 draws them; level 3 draws each flow the way its data moves |
-| Two-headed arrow | Both directions; the label reads `out / in` from the left-hand element |
+| Numbered band | One layer. Read top to bottom: each layer uses the one below it |
+| Box | An element: name, [type: technology], what it does |
+| Box directly under another | The lower box is what the upper one uses |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | Parts, routes or topics the element holds |
+| Dashed border | Outside the system |
+| Colour | Blue: ours, applications. Purple: platform. Green: money movers. Amber: books and checks. Teal: front door. Grey: people and vendors |
+| Each box here | A container we build; each has its own level 3 file. Kafka is the platform container |
+| Kafka at the bottom | Both exchange-service and the domain services use it: requests go down, results come back up |
+
+The table lists the main flows between containers from the element that starts the call, as level 2 does; the level 3 tables list each flow the way its data moves.
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | website → exchange-service | `/v1/guest` requests | HTTPS via ingress |
+| 2 | exchange-service → custody-service | Deposit Address, address checks, fees | HTTP `/internal` |
+| 3 | exchange-service → venue-service | Venue terms, funding address | HTTP `/internal` |
+| 4 | exchange-service → compliance-service | Screening, review records | HTTP `/internal` |
+| 5 | exchange-service → ledger-service | Postings for Ops | HTTP `/internal` |
+| 6 | exchange-service ↔ Kafka | Requests out, results in | Kafka |
+| 7 | Kafka ↔ custody-service | Requests in, results out | Kafka |
+| 8 | Kafka ↔ venue-service | Requests in, results out | Kafka |
+| 9 | Kafka ↔ ledger-service | Requests in, results out | Kafka |
+| 10 | Kafka ↔ compliance-service | Requests in, results out | Kafka |
 
 ## Narrative
 
@@ -65,7 +62,7 @@ Each functional system action to the component that performs it; each user actio
 | Item | In view | Traced to | In view | Status |
 |---|---|---|---|---|
 | Guest | functional, domain.md | Guest | l1, l3-website | matched |
-| Delegate | functional, domain.md | Delegate (planned, dotted flow) | l1 | matched |
+| Delegate | functional, domain.md | Delegate (planned) | l1 | matched |
 | Operator | functional, domain.md | Operator | l1, l2, l3-exchange-service | matched |
 | Sender (of an Unassigned deposit) | functional P5, domain.md | none: reaches crypto-swap only through the blockchain | l1 | open |
 
@@ -218,7 +215,7 @@ Every component of level 3 is reached by at least one row above, except these, w
 |---|---|---|---|---|
 | W4 Information Pages | l3-website | domain.md, "information-pages supports P1 and P2" | functional | matched |
 | C7 Custody Jobs | l3-custody-service | Keeps "Learn of the transfer" working (webhook registration) | functional P3 | matched |
-| E19 Exchange Jobs | l3-exchange-service (elements table and its own section; not drawn, both diagrams are at 20 nodes) | Keeps "Check creation limits and pause" working: deletes creation attempts past the window | functional P2 | matched |
+| E19 Exchange Jobs | l3-exchange-service (diagram 1, the elements table and its own section) | Keeps "Check creation limits and pause" working: deletes creation attempts past the window | functional P2 | matched |
 | C6, V5, O5 vendor adapters | l3 files | The system actions that reach a vendor | functional P3, P4 | matched |
 | C8, V6, L4, O6 outboxes | l3 files | The result data elements of P3 and P4 | functional P3, P4 | matched |
 | L3 balances route | l3-ledger-service | none: no caller in v1 | none | open |
@@ -237,7 +234,7 @@ Confirm with developers:
 3. **Operator's client.** No Ops Console screen is in this repository. What does the Operator use to call `/ops/v1/**`?
 4. **Delegate.** Planned (ADR-0006). Which component would send Status webhooks: the Notifier (E13), or a new consumer of the Status topic?
 5. **Sender of an Unassigned deposit.** How does the Operator learn where to return it? Not modelled.
-6. **Arrow direction at level 2.** Level 2 draws its `/internal` HTTP flows from the caller, labelled with what is asked for. Level 3 draws each flow the way its data moves, so a read points from the service that answers. Should level 2 be redrawn to match?
+6. **Flow direction at level 2.** Level 2 lists its `/internal` HTTP flows from the caller, labelled with what is asked for. Level 3 lists each flow the way its data moves, so a read runs from the service that answers. Should level 2's flow table be changed to match?
 
 ---
 _Generated from [`docs/architecture`](https://github.com/Puneethkumarck/crypto-swap/tree/main/docs/architecture) in the repository, which is the source of truth. Edit there, not here._

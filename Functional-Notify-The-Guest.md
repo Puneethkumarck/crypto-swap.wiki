@@ -4,64 +4,18 @@
 
 Observed in the specs `exchange-status-notifications`, `exchange-notices`, `action-tokens` and `action-link-reissue`, and in [ADR-0007](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0007-reaching-guests-without-accounts.md) and [ADR-0028](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0028-email-notices-go-through-postmarks-http-api.md).
 
-```mermaid
-flowchart TD
-  classDef actor fill:#fff,stroke:#333,stroke-width:2px
-  classDef manual fill:#fde68a,stroke:#92400e
-  classDef auto fill:#bfdbfe,stroke:#1e40af
-  classDef data fill:#bbf7d0,stroke:#166534
-  classDef constraint fill:#fecaca,stroke:#991b1b,stroke-dasharray:4
-  classDef connect fill:#e9d5ff,stroke:#6b21a8
+![P6 Notify the Guest as numbered steps in lanes: Guest, system, data, rules, other processes](img/fn_notify_the_guest.svg)
 
-  CPI1{{"From P3, P4 and P5<br/>[Connection point]<br/>Status change"}}:::connect
-  CPI2{{"From P7 Operate<br/>[Connection point]<br/>Action link reissue"}}:::connect
-  S1["Publish the Status change<br/>[System action]"]:::auto
-  D1[/"Status change<br/>[Data element]"/]:::data
-  S2["Decide which notice is due from the Exchange's own Status<br/>[System action]"]:::auto
-  C1["Only approval needed, Refund Address needed, or finished; only with an email; each at most once<br/>[Constraint]"]:::constraint
-  S3["Make an action token for a notice that asks for an answer<br/>[System action]"]:::auto
-  D2[/"Action token<br/>[Data element]"/]:::data
-  C2["Token works for a limited time, 7 days by default; only its hash is kept<br/>[Constraint]"]:::constraint
-  S4["Compose and send the email through the email vendor<br/>[System action]"]:::auto
-  D3[/"Email notice<br/>[Data element]"/]:::data
-  C3["A recipient the vendor will not deliver to is recorded, not retried<br/>[Constraint]"]:::constraint
-  G(["Guest<br/>[Persona: external]<br/>Gave an email"]):::actor
-  A1["Open the link in the email<br/>[User action]"]:::manual
-  DL(["Delegate<br/>[Persona: external, planned]<br/>AI agent acting for a Guest"]):::actor
-  CPO1{{"To P3 Execute an Exchange<br/>[Connection point]<br/>Action token for the approval"}}:::connect
-  CPO2{{"To P4 Refund a deposit<br/>[Connection point]<br/>Action token for the Refund Address"}}:::connect
-  CPO3{{"To P5 Irregular deposits<br/>[Connection point]<br/>Action token for a Cooldown deposit's Refund Address"}}:::connect
-
-  CPI1 --> S1
-  S1 --> D1
-  D1 --> S2
-  C1 -.- S2
-  S2 -- "notice due" --> S3
-  S3 --> D2
-  C2 -.- D2
-  D2 --> S4
-  CPI2 --> S3
-  S4 --> D3
-  C3 -.- S4
-  D3 --> A1
-  G --> A1
-  A1 --> CPO1
-  A1 --> CPO2
-  A1 --> CPO3
-  D1 -.->|"planned: Status webhooks (ADR-0006)"| DL
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, white, thick border | Persona |
-| Rectangle, amber | User action (manual) |
-| Rectangle, blue | System action (automatic) |
-| Parallelogram, green | Data element |
-| Rectangle, red, dashed border | Constraint |
-| Hexagon, purple | Connection point: data handed to or from another process |
-| Solid arrow | Process flow; a label names the branch taken |
-| Dotted arrow with `planned` | A flow decided but not built |
-| Dotted line, no head | Constraint attached to an element |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| "If …" at the start of a card | The step or exit runs only on that branch; cards stacked in one column with "If" are alternatives |
+| Purple `FROM` card | Connection point: data handed in from another process or part, at the step in its column |
+| Purple `NEXT` card | Connection point: data handed on to another process or part; one without a number is a side exit on the branch it names |
+| Grey `PLANNED` card | A flow decided but not built |
 
 ## Narrative
 

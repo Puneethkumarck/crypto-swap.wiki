@@ -11,83 +11,55 @@
 
 ## 12.1 Email notice on a Status change
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  participant ACT as Workflow Activities
-  participant OBX as Exchange Outbox
-  participant NTF as Notifier
-  participant AGG as Exchange Aggregate
-  participant TOK as Action Tokens
-  participant PMA as Postmark Adapter
-  participant PM as Postmark
-  participant WEB as Status Page
+![UC-12.1: a Status change becomes an email notice, as 13 numbered steps](img/uc12_notify_the_guest_1.svg)
 
-  ACT->>OBX: Stage change and ExchangeStatusChangedEvent, one transaction
-  OBX->>NTF: ExchangeStatusChangedEvent, keyed by Exchange ID [Kafka exchange-exchange-status-notifications]
-  NTF->>AGG: read the Exchange, its email and its own Status
-  alt no email, or no notice due, or already recorded
-    NTF->>NTF: send nothing, make no token
-  else approval needed or Refund Address needed
-    NTF->>TOK: new action token, store only its SHA-256 hash
-    NTF->>PMA: plain-text notice with link to exchanges/id plus the token in the fragment
-    PMA->>PM: POST /email, tracking off [HTTPS]
-    PM-->>PMA: message ID, or a recipient refusal
-    NTF->>NTF: record the notice SENT or UNDELIVERABLE
-  else finished
-    NTF->>PMA: plain-text notice with the status page link, no token
-    PMA->>PM: POST /email [HTTPS]
-    NTF->>NTF: record the notice
-  end
-  G->>WEB: open the link, the token stands in for the action secret
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `actor` | A persona |
-| `participant` | A component from the [component map](Context-Component-Map) or an external system (Postmark) |
-| `[Kafka topic]` | Event written through exchange-service's outbox and read on the Notifier's own consumer group |
-| `[HTTPS]` | Call to a vendor's API |
-| Self-arrow | Work inside the Notifier with no other component |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+
+| Step | Detail |
+|---|---|
+| 1 | The Stage change and `ExchangeStatusChangedEvent` in one transaction |
+| 2 | Kafka `exchange-exchange-status-notifications`, keyed by Exchange ID: written through exchange-service's outbox and read on the Notifier's own consumer group |
+| 5 | Only the token's SHA-256 hash is stored |
+| 6 | Plain-text notice; the link is to `exchanges/{id}` with the token in the fragment |
+| 7 | `POST /email` to the Postmark API, tracking off (HTTPS) |
+| 10 | Plain-text notice with the status page link, no token |
+| 11 | `POST /email` (HTTPS) |
+| 13 | The token stands in for the action secret |
 
 **Narrative.** Every Status change is written to the outbox in the transaction of the Stage change and sent after commit, keyed by the Exchange ID. The Notifier reads it on a consumer group of its own. It decides from the Exchange's own Status, so an Extra deposit's Verifying overlay does not hide a notice the Exchange's progress calls for. A notice that asks for an answer carries a fresh action token in the link fragment. Only its hash is stored, and it works for `ACTION_TOKEN_LIFETIME`, 7 days by default. Each kind of notice goes at most once per Exchange.
 
 ## 12.2 Operator reissues an action link
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  actor OP as Operator
-  participant KEY as Operator Key Filter
-  participant OAPI as Ops Console API
-  participant TOK as Action Tokens
-  participant AUD as Operator Audit Trail
-  participant PMA as Postmark Adapter
-  participant PM as Postmark
+![UC-12.2: an operator reissues an action link by email, as 12 numbered steps](img/uc12_notify_the_guest_2.svg)
 
-  G->>OP: asks support for a new link, proves the deposit is theirs
-  OP->>KEY: POST /ops/v1/exchanges/id/action-link, email, reason, Idempotency-Key, Bearer key [HTTP]
-  KEY->>OAPI: admitted, operator name as principal
-  alt approval not open and no Refund Address wanted
-    OAPI-->>OP: 409 CSW-EXC-0034, no token, nothing sent
-  else waits for the Guest
-    OAPI->>AUD: order and REISSUE_ACTION_LINK action, one transaction
-    OAPI->>TOK: new token, purpose OPERATOR_REISSUE, commit its hash
-    OAPI->>PMA: email with the link and why it came
-    PMA->>PM: POST /email [HTTPS]
-    PM-->>PMA: message ID
-    OAPI->>OAPI: record outcome SENT
-    OAPI-->>OP: 200 SENT, no token, no link
-  end
-  G->>G: acts with the link while it is valid
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `Bearer key` | The operator key; only its SHA-256 is in configuration (ADR-0025) |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| `Bearer` key | The operator key; only its SHA-256 is in configuration (ADR-0025) |
 | 409, 200 | HTTP answers to the Operator |
+
+| Step | Detail |
+|---|---|
+| 1 | The Guest asks support for a new link and proves the deposit is theirs |
+| 2 | `POST /ops/v1/exchanges/{id}/action-link` with email, reason, `Idempotency-Key` and the `Bearer` operator key (HTTP) |
+| 3 | The operator name becomes the principal |
+| 4 | 409 `CSW-EXC-0034` |
+| 5 | The order and the `REISSUE_ACTION_LINK` action in one transaction |
+| 6 | Purpose `OPERATOR_REISSUE` |
+| 8 | `POST /email` (HTTPS) |
+| 11 | 200 `SENT` |
 
 **Narrative.** A Guest who lost the saved link and gave no email asks support. After checking that the deposit is theirs, an operator orders a reissue to an address the operator enters. The order and its operator action commit before any token is made. The token's hash commits before the email is sent. The operator never sees the token, and the address does not become the Exchange's email. A reissue revokes no earlier token and not the action secret.
 

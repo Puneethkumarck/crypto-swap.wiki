@@ -20,83 +20,19 @@ Every included build reads the one root `gradle.properties` through a symlink, s
 
 ## Module dependencies
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![Module dependencies: one column per service build, layers for the website build, application modules, clients, contracts, and the committed OpenAPI file with the shared architecture rules](img/dev_modules_1.svg)
 
-  subgraph BEX["exchange-service [Gradle build]"]
-    EXS["exchange-service<br/>[Module: application]"]:::container
-    EXA["exchange-service-api<br/>[Module: contracts]"]:::component
-    EXC["exchange-service-client<br/>[Module: Feign client]"]:::component
-    OAD[("openapi/guest-api.json<br/>[File: committed OpenAPI document]")]:::store
-  end
-  subgraph BCU["custody-service [Gradle build]"]
-    CUS["custody-service<br/>[Module: application]"]:::container
-    CUA["custody-service-api"]:::component
-    CUC["custody-service-client"]:::component
-  end
-  subgraph BVE["venue-service [Gradle build]"]
-    VES["venue-service<br/>[Module: application]"]:::container
-    VEA["venue-service-api"]:::component
-    VEC["venue-service-client"]:::component
-  end
-  subgraph BLE["ledger-service [Gradle build]"]
-    LES["ledger-service<br/>[Module: application]"]:::container
-    LEA["ledger-service-api"]:::component
-    LEC["ledger-service-client"]:::component
-  end
-  subgraph BCO["compliance-service [Gradle build]"]
-    COS["compliance-service<br/>[Module: application]"]:::container
-    COA["compliance-service-api"]:::component
-    COC["compliance-service-client"]:::component
-  end
-  ARCH["architecture-rules<br/>[Gradle build: platform, test fixture]"]:::infra
-  WEB["website<br/>[Gradle build: Next.js, npm]"]:::container
-
-  EXS --> EXA
-  EXC --> EXA
-  CUS --> CUA
-  CUC --> CUA
-  VES --> VEA
-  VEC --> VEA
-  LES --> LEA
-  LEC --> LEA
-  COS --> COA
-  COC --> COA
-
-  EXS -- "implementation" --> VEC
-  EXS -- "implementation" --> CUC
-  EXS -- "implementation" --> COC
-  EXS -- "implementation" --> LEC
-  EXS -- "implementation, events" --> LEA
-
-  EXS -. "businessTest" .-> EXC
-  CUS -. "businessTest" .-> CUC
-  VES -. "businessTest" .-> VEC
-  LES -. "businessTest" .-> LEC
-  COS -. "businessTest" .-> COC
-
-  EXS -. "integrationTest, all five services" .-> ARCH
-  EXS -. "generates in integrationTest" .-> OAD
-  WEB -- "generated client from, file input" --> OAD
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Subgraph | One included Gradle build |
-| Blue | Application module, or the website build |
-| Teal | Library module (`-api` contracts or `-client`) |
-| Amber | Shared platform build used only by tests |
-| Green cylinder | A committed file another build reads |
-| Solid arrow | Production dependency (`implementation` or `api`), from the module that depends to the one it needs |
-| Dotted arrow | Test-only dependency |
+| Column | One service's included Gradle build: its application, `-client` and `-api` modules stack in one column |
+| Numbered band | One kind of module. An application module depends on its own `-api` below it; on its own `-client` only in `businessTest`. A `-client` depends on its own `-api` |
+| Dashed strip between layers | Which dependencies cross that strip; chips name them. Grey chips: test-only dependencies |
+| Chips in an application box | Its production dependencies (`implementation` or `api`): its own `-api` and, for exchange, modules in other columns |
+| Blue, green, amber | One service's build, in its context-view colour; the website build is blue too |
+| Purple | Shared platform build used only by tests |
+| Green box in layer 5 | A committed file another build reads |
 
-Every `<service>-client` declares `api project(":<service>-api")`, so a caller of the client sees the contracts. Not drawn, to keep the view readable: exchange-service's test fixtures use the test fixtures of all four other `-api` modules; every service's integration-test source set uses `com.cryptoswap.platform:architecture-rules` (one arrow stands for all five).
+Every `<service>-client` declares `api project(":<service>-api")`, so a caller of the client sees the contracts. Not shown, to keep the view readable: exchange-service's test fixtures use the test fixtures of all four other `-api` modules. Every service's integration-test source set uses `com.cryptoswap.platform:architecture-rules`; one chip stands for all five.
 
 ### Narrative
 
@@ -110,35 +46,16 @@ Every `<service>-client` declares `api project(":<service>-api")`, so a caller o
 
 Each service carries `ArchitectureTest.java` verbatim from the Architecture Standard, in its integration-test source set. The five copies differ only in the base package (**observed**). The `architectureTest` task runs it, with no Spring context and no container, as part of `fast`. Spotless and Checkstyle skip that file so it stays verbatim.
 
-```mermaid
-flowchart TB
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![The hexagonal layer rule: APPLICATION and INFRASTRUCTURE adapters above DOMAIN, CONTRACTS and CONFIG, checked by the ArchitectureTest rules](img/dev_modules_2.svg)
 
-  APP["APPLICATION<br/>[Layer: inbound adapters]<br/>application.controller, .stream, .job, .security"]:::component
-  INF["INFRASTRUCTURE<br/>[Layer: outbound adapters]<br/>infrastructure.db, .client, .stream, .workflow"]:::component
-  CFG["CONFIG<br/>[Layer]<br/>application.config"]:::component
-  DOM["DOMAIN<br/>[Layer: model, services, ports]<br/>domain"]:::container
-  CON["CONTRACTS<br/>[Layer]<br/>api.model"]:::store
-
-  APP --> DOM
-  APP --> CON
-  APP --> CFG
-  INF --> DOM
-  INF --> CON
-  INF --> CFG
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Box | A layer, defined by the packages under `com.cryptoswap.<name>` listed in it |
-| Arrow | An allowed dependency direction. For DOMAIN, CONTRACTS, APPLICATION and INFRASTRUCTURE, every direction not drawn is refused. CONFIG has no restriction of its own: it may use any layer |
-| Blue | The domain, which may access no other layer |
-| Green | Contracts, which may access no other layer |
+| Numbered band | Layers 1 and 2 are code layers; layer 3 holds the rules that check them |
+| Box | A layer, defined by the packages under `com.cryptoswap.<name>` in its chips |
+| Box in layer 1 | An adapter layer. It may use only DOMAIN, CONTRACTS and CONFIG below it, never the other adapter layer. For DOMAIN, CONTRACTS, APPLICATION and INFRASTRUCTURE, every direction not shown is refused |
+| `uses no other layer` | DOMAIN and CONTRACTS may access no other layer |
+| `may use any layer` | CONFIG has no restriction of its own, though it sits in layer 2 |
+| Colour | Blue: the domain. Green: contracts. Teal: adapters. Red: the rules that refuse a dependency |
 
 The rules in each `ArchitectureTest`:
 

@@ -8,71 +8,39 @@ Binance sends no webhook for deposits or withdrawals, so venue-service polls. Bi
 
 ## Level 2
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![P6 Vendor polling and reconciliation as one lane per job: schedules, two venue-service polls, the venue outbox relay, two custody-service jobs](img/conc_vendor_polling_and_reconciliation.svg)
 
-  CLK["Schedules<br/>[Container: platform, Spring scheduler]<br/>On every instance"]:::infra
-
-  subgraph VEC["venue-service [Container: Spring Boot]"]
-    DCP["Deposit credit poll<br/>[Processing unit: scheduled job, ShedLock depositCreditPollTask]<br/>Deposit Watch, every 30 s"]:::component
-    WCP["Withdrawal confirmation poll<br/>[Processing unit: scheduled job, ShedLock withdrawalConfirmationPollTask]<br/>Withdrawal Executor, every 30 s"]:::component
-    VREL["Venue Outbox relay<br/>[Processing unit: Namastack poller, every 2 s]"]:::component
-    TDW[("deposit_watch<br/>[Store: table, optimistic version]")]:::store
-    TVW[("venue_withdrawal<br/>[Store: table, optimistic version]")]:::store
-    TVO[("venue_outbox_record<br/>[Store: table]")]:::store
-    TVL[("shedlock<br/>[Store: table]")]:::store
-  end
-
-  subgraph CUC["custody-service [Container: Spring Boot]"]
-    WHR["Webhook reconciliation<br/>[Processing unit: scheduled job, ShedLock transferWebhookReconciliationTask]<br/>Custody Jobs, every 10 min"]:::component
-    OVD["Confirmation overdue alert<br/>[Processing unit: scheduled job, ShedLock transferConfirmationOverdueTask]<br/>Custody Jobs, every 5 min"]:::component
-    TTR[("transfer<br/>[Store: table]")]:::store
-    TCL[("shedlock<br/>[Store: table]")]:::store
-  end
-
-  BN["Binance<br/>[External system]"]:::external
-  BG["BitGo<br/>[External system]"]:::external
-  KCR[("venue-deposit-watch-status-notifications<br/>[Topic]")]:::store
-  KWR[("venue-withdrawal-status-notifications<br/>[Topic]")]:::store
-  P3["P3 Exchange lifecycle<br/>[Data pipeline]"]:::container
-  OPS(["Operator<br/>[Persona]"]):::person
-
-  CLK -- "Fixed delay" --> DCP
-  CLK -- "Fixed delay" --> WCP
-  CLK -- "Fixed delay" --> WHR
-  CLK -- "Fixed delay" --> OVD
-  DCP -- "Take lock" --> TVL
-  WCP -- "Take lock" --> TVL
-  DCP -- "Next page of open watches" --> TDW
-  DCP -- "Deposit history [HTTPS]" --> BN
-  DCP -- "Credit or failed check, with event" --> TVO
-  WCP -- "Next page of accepted withdrawals" --> TVW
-  WCP -- "Withdrawal history [HTTPS]" --> BN
-  WCP -- "Completed, failed or parked, with event" --> TVO
-  VREL -- "DepositCreditedEvent [Kafka]" --> KCR
-  VREL -- "WithdrawalSettledEvent [Kafka]" --> KWR
-  KCR -- "venueCredited signal" --> P3
-  KWR -- "payoutSettled signal" --> P3
-  WHR -- "Take lock" --> TCL
-  OVD -- "Take lock" --> TCL
-  WHR -- "List and add transfer webhooks [HTTPS]" --> BG
-  OVD -- "Accepted sends past deadline" --> TTR
-  OVD -- "ERROR log once per transfer" --> OPS
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Teal rectangle, `[Processing unit: ...]` | Something triggered on its own |
-| Green cylinder | Data collection: `[Store: table]` or `[Topic]` |
-| Amber | Platform runtime |
-| Dashed border | External system |
-| Edge label | The data element, and the transport when it leaves the container |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step. Numbers order the steps within a lane and match the table below; lanes run side by side |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| Lane per job | One processing unit and what each run touches, left to right. A column is a kind of step, not a moment; the lanes run independently of one another |
+| Card colour | Green: venue- and custody-service and their tables. Grey: vendor call. Purple: schedule, Kafka topic or the next pipeline. Yellow: what the Operator sees |
+| Containers | venue-service and custody-service are Spring Boot containers; the Schedules are the Spring scheduler on every instance |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| – | Schedules (Spring scheduler, on every instance) → each job | Fixed delay | in each service |
+| 1 | Deposit credit poll (Deposit Watch, every 30 s) → venue `shedlock` | Take lock `depositCreditPollTask` | MySQL |
+| 2 | Deposit credit poll → `deposit_watch` (optimistic version) | Next page of open watches | MySQL |
+| 3 | Deposit credit poll → Binance | Deposit history | HTTPS |
+| 4 | Deposit credit poll → `venue_outbox_record` | Credit or failed check, with event | MySQL |
+| 5 | Withdrawal confirmation poll (Withdrawal Executor, every 30 s) → venue `shedlock` | Take lock `withdrawalConfirmationPollTask` | MySQL |
+| 6 | Withdrawal confirmation poll → `venue_withdrawal` (optimistic version) | Next page of accepted withdrawals | MySQL |
+| 7 | Withdrawal confirmation poll → Binance | Withdrawal history | HTTPS |
+| 8 | Withdrawal confirmation poll → `venue_outbox_record` | Completed, failed or parked, with event | MySQL |
+| 9 | Venue Outbox relay (Namastack poller, every 2 s) → `venue_outbox_record` | Poll NEW records | MySQL |
+| 10 | Venue Outbox relay → `venue-deposit-watch-status-notifications` | `DepositCreditedEvent` | Kafka |
+| 11 | Venue Outbox relay → `venue-withdrawal-status-notifications` | `WithdrawalSettledEvent` | Kafka |
+| 12 | `venue-deposit-watch-status-notifications` → P3 Exchange lifecycle | `venueCredited` signal | Kafka |
+| 13 | `venue-withdrawal-status-notifications` → P3 Exchange lifecycle | `payoutSettled` signal | Kafka |
+| 14 | Webhook reconciliation (Custody Jobs, every 10 min) → custody `shedlock` | Take lock `transferWebhookReconciliationTask` | MySQL |
+| 15 | Webhook reconciliation → BitGo | List and add transfer webhooks | HTTPS |
+| 16 | Confirmation overdue alert (Custody Jobs, every 5 min) → custody `shedlock` | Take lock `transferConfirmationOverdueTask` | MySQL |
+| 17 | Confirmation overdue alert → `transfer` | Accepted sends past deadline | MySQL |
+| 18 | Confirmation overdue alert → Operator | ERROR log once per transfer | Logs |
 
 ## Six questions
 

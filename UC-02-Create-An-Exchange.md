@@ -15,101 +15,47 @@
 
 Nothing is stored for an Exchange until every check passes. Only the idempotency binding and the creation attempt are recorded.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  participant FORM as Exchange Form
-  participant GAPI as Guest API
-  participant GUARD as Creation Guard
-  participant EST as Estimator
-  participant CAPI as Internal Custody API
-  participant OAPI as Internal Compliance API
-  participant BG as BitGo
-  participant DI as Didit
-
-  G->>FORM: review amount, Recipient Address, optional Refund Address and email, press Create
-  FORM->>FORM: newAttempt makes the action secret, 32 random bytes, and an Idempotency-Key UUID
-  FORM->>GAPI: POST /v1/guest/exchanges with Idempotency-Key, body with the action secret [HTTPS, X-Client-IP set by the ingress]
-  GAPI->>GAPI: bind key and payload hash to a new random Exchange ID
-  alt key already bound to a created Exchange
-    GAPI-->>FORM: 200 the same Exchange
-  else key bound to another payload
-    GAPI-->>FORM: 422 key reused
-  end
-  GAPI->>GUARD: is creation paused for the pair
-  GUARD-->>GAPI: no, or 409 paused
-  GAPI->>GUARD: admit the keyed hash of the client IP
-  GUARD-->>GAPI: admitted, or 409 too many attempts or too many open Exchanges
-  GAPI->>EST: fresh Estimate within the limits, as in UC-01 [HTTP to venue-service]
-  GAPI->>CAPI: POST /internal/v1/address-validations Recipient Address, receive Asset [HTTP]
-  CAPI->>BG: POST /api/v2/:coin/verifyaddress after the format checks pass [HTTPS]
-  CAPI-->>GAPI: valid, or WRONG_FORMAT or NOT_VALID_ON_NETWORK
-  opt Refund Address given
-    GAPI->>CAPI: POST /internal/v1/address-validations Refund Address, send Asset [HTTP]
-    GAPI->>OAPI: POST /internal/v1/screenings/recipient-address reference exchangeId:REFUND_ADDRESS:CREATION [HTTP]
-    OAPI-->>GAPI: decision, HOLD or REFUSE fails creation with 400 CSW-EXC-0048
-  end
-  GAPI->>OAPI: POST /internal/v1/screenings/recipient-address reference exchangeId:RECIPIENT_ADDRESS [HTTP]
-  OAPI->>DI: POST /v3/wallet-screening/ address on the receive Asset network [HTTPS]
-  DI-->>OAPI: clear, flagged or unavailable
-  OAPI-->>GAPI: decision by the Compliance policy, HOLD or REFUSE fails creation with 400 CSW-EXC-0017
-  Note over GAPI,OAPI: A reference already on record returns its recorded decision, Didit is not asked again.
-```
-
-## Sequence, part 2: the Exchange is created and its Workflow started
-
-```mermaid
-sequenceDiagram
-  autonumber
-  box rgb(243,244,246) People
-    actor G as Guest
-  end
-  box rgb(219,234,254) website
-    participant FORM as Exchange Form
-  end
-  box rgb(204,251,241) exchange-service
-    participant GAPI as Guest API
-    participant AGG as Exchange Aggregate
-    participant OUT as Exchange Outbox
-  end
-  box rgb(254,243,199) Platform
-    participant WF as Exchange Workflow
-  end
-  box rgb(219,234,254) custody-service
-    participant POOL as Deposit Address Pool
-  end
-  box rgb(243,244,246) Vendor
-    participant BG as BitGo
-  end
-
-  GAPI->>POOL: reserve Deposit Address [HTTP]
-  alt address free in the pool
-    POOL-->>GAPI: Deposit Address
-  else new address needed
-    POOL->>BG: create address [HTTPS]
-    BG-->>POOL: new address
-    POOL-->>GAPI: Deposit Address
-  else pool full
-    POOL-->>GAPI: 409 pool full
-    GAPI-->>FORM: 409 try again later
-  end
-  GAPI->>AGG: create Exchange
-  AGG->>OUT: Workflow start entry
-  Note over AGG,OUT: one MySQL transaction
-  GAPI-->>FORM: 201 Exchange
-  OUT->>WF: start Workflow [Temporal]
-  Note over OUT,WF: retried until started, starts 24 h expiry
-  FORM->>FORM: keep action secret
-  FORM-->>G: private link, deposit instructions
-```
+![UC-02 part 1: the request is checked, as 21 numbered steps](img/uc02_create_an_exchange_1.svg)
 
 | Notation | Meaning |
 |---|---|
-| Coloured column groups | Layers, left to right in every use case: People, website, exchange-service, platform (Kafka, Temporal), domain services, vendors |
-| `->>` | Call or message |
-| `-->>` | Reply |
-| `[HTTP]`, `[HTTPS]`, `[Temporal]` | Transport; no tag means an in-process call |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+
+| Step | Detail |
+|---|---|
+| 1 | The Guest reviews the amount, Recipient Address, optional Refund Address and email |
+| 2 | `newAttempt` makes the action secret, 32 random bytes, and an `Idempotency-Key` UUID |
+| 3 | `POST /v1/guest/exchanges` with `Idempotency-Key`, the body with the action secret; HTTPS, with `X-Client-IP` set by the ingress |
+| 4 | The key and the payload hash are bound to a new random Exchange ID |
+| 9–10 | The keyed hash of the client IP; 409 for too many attempts or too many open Exchanges |
+| 11 | A fresh Estimate within the limits, as in UC-01, over HTTP to venue-service |
+| 12 | `POST /internal/v1/address-validations` with the Recipient Address and the receive Asset, over HTTP |
+| 13 | `POST /api/v2/:coin/verifyaddress` over HTTPS, after the format checks pass |
+| 14 | Invalid is `WRONG_FORMAT` or `NOT_VALID_ON_NETWORK` |
+| 15 | `POST /internal/v1/address-validations` with the Refund Address and the send Asset, over HTTP |
+| 16 | `POST /internal/v1/screenings/recipient-address`, reference `exchangeId:REFUND_ADDRESS:CREATION`, over HTTP |
+| 17 | HOLD or REFUSE fails creation with 400 `CSW-EXC-0048` |
+| 18 | `POST /internal/v1/screenings/recipient-address`, reference `exchangeId:RECIPIENT_ADDRESS`, over HTTP |
+| 19 | `POST /v3/wallet-screening/` with the address on the receive Asset network, over HTTPS |
+| 21 | The decision by the Compliance policy; HOLD or REFUSE fails creation with 400 `CSW-EXC-0017` |
+
+## Sequence, part 2: the Exchange is created and its Workflow started
+
+![UC-02 part 2: the Exchange is created and its Workflow started, as 13 numbered steps](img/uc02_create_an_exchange_2.svg)
+
+| Notation | Meaning |
+|---|---|
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
 
 | Step | Detail |
 |---|---|

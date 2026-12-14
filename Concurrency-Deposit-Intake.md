@@ -6,70 +6,35 @@
 
 ## Level 2
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![P2 Deposit intake as numbered steps in seven lanes: BitGo, Ingress, custody-service, tables, Kafka, exchange-service, Temporal and P3](img/conc_deposit_intake.svg)
 
-  BG["BitGo<br/>[External system]"]:::external
-  ING["Ingress<br/>[Container: platform]"]:::infra
-
-  subgraph CUC["custody-service [Container: Spring Boot]"]
-    WH["Webhook delivery<br/>[Processing unit: HTTP request]<br/>BitGo Webhook Receiver, Deposit Tracker"]:::component
-    CREL["Custody Outbox relay<br/>[Processing unit: Namastack poller, every 2 s]"]:::component
-    TPOOL[("deposit_address_pool<br/>[Store: table, row lock per Asset]")]:::store
-    TDA[("deposit_address<br/>[Store: table]")]:::store
-    TDEP[("deposit<br/>[Store: table, unique transfer and address]")]:::store
-    TTR[("transfer<br/>[Store: table]")]:::store
-    TCO[("custody_outbox_record<br/>[Store: table]")]:::store
-  end
-
-  KDN[("custody.deposit-notifications.v1<br/>[Topic]")]:::store
-  KDD[("custody.deposit-dropped-notifications.v1<br/>[Topic]")]:::store
-  KTR[("custody.transfer-results.v1<br/>[Topic]")]:::store
-
-  subgraph EXC["exchange-service [Container: Spring Boot]"]
-    DC["Deposit consumers<br/>[Processing unit: Kafka consumer group exchange-service]<br/>depositNotification, depositDropped"]:::component
-    DLC["Dead-letter consumer<br/>[Processing unit: Kafka consumer group exchange-service-dead-letters]"]:::component
-    TEXD[("exchange_extra_deposit<br/>[Store: table]")]:::store
-    TUN[("exchange_unassigned_deposit<br/>[Store: table]")]:::store
-  end
-
-  TMP["Temporal<br/>[Container: workflow engine]<br/>Exchange Workflow, ID = Exchange ID"]:::infra
-  P3["P3 Exchange lifecycle<br/>[Data pipeline]"]:::container
-
-  BG -- "Transfer hint, signed [HTTPS]" --> ING
-  ING -- "/webhooks/bitgo/transfers [HTTP]" --> WH
-  WH -- "Fetch transfer [HTTPS]" --> BG
-  WH -- "Lock pools, sorted by Asset" --> TPOOL
-  WH -- "Holder of the address" --> TDA
-  WH -- "New deposit, more confirmations, drop" --> TDEP
-  WH -- "Send confirmed" --> TTR
-  WH -- "Events, same transaction" --> TCO
-  CREL -- "Poll NEW records" --> TCO
-  CREL -- "DepositNotification [Kafka]" --> KDN
-  CREL -- "DepositDroppedNotification [Kafka]" --> KDD
-  CREL -- "TransferSettledEvent [Kafka]" --> KTR
-  KDN -- "One record per poll" --> DC
-  KDD -- "One record per poll" --> DC
-  DC -- "Later deposit record" --> TEXD
-  DC -- "Deposit no Exchange holds" --> TUN
-  DC -- "depositSeen, depositDropped [Temporal signal]" --> TMP
-  DC -- "After 5 attempts [Kafka -dlq]" --> DLC
-  KTR -- "Transfer results" --> P3
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Teal rectangle, `[Processing unit: ...]` | Something triggered on its own |
-| Green cylinder | Data collection: `[Store: table]` or `[Topic]` |
-| Amber | Platform runtime |
-| Dashed border | External system |
-| Edge label | The data element, and the transport when it leaves the container |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| Lane colour | Blue: exchange-service. Green: custody- and venue-service, and tables. Amber: ledger- and compliance-service. Purple: Kafka, Temporal and other pipelines. Teal: Ingress. Grey: vendors. Yellow: people |
+| `DEAD LETTER` card | Where a record goes once its retries are spent; it is off the main path |
+| Column header | A phase: one webhook request, the outbox relay, then exchange-service's consumers |
+| Containers | custody-service and exchange-service are Spring Boot containers; Ingress is a platform container; Temporal is the workflow engine and runs the Exchange Workflow, ID = Exchange ID |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | BitGo → Ingress (platform) | Transfer hint, signed | HTTPS |
+| 2 | Ingress → Webhook delivery | `/webhooks/bitgo/transfers` | HTTP |
+| 3 | Webhook delivery (HTTP request; BitGo Webhook Receiver, Deposit Tracker) | Checks the signature | in custody-service |
+| 4 | Webhook delivery → BitGo | Fetch transfer | HTTPS |
+| 5 | Webhook delivery → `deposit_address_pool` (row lock per Asset), `deposit_address` | Lock pools, sorted by Asset; holder of the address | MySQL |
+| 6 | Webhook delivery → `deposit` (unique transfer and address), `transfer`, `custody_outbox_record` | New deposit, more confirmations, drop; send confirmed; events in the same transaction | MySQL |
+| 7 | Custody Outbox relay (Namastack poller, every 2 s) → `custody_outbox_record` | Poll NEW records | MySQL |
+| 8 | Custody Outbox relay → `custody.deposit-notifications.v1`, `custody.deposit-dropped-notifications.v1`, `custody.transfer-results.v1` | `DepositNotification`, `DepositDroppedNotification`, `TransferSettledEvent` | Kafka |
+| 9 | Both deposit topics → Deposit consumers (consumer group `exchange-service`; `depositNotification`, `depositDropped`) | One record per poll | Kafka |
+| 10 | Deposit consumers → `exchange_extra_deposit`, `exchange_unassigned_deposit` | Later deposit record; deposit no Exchange holds | MySQL |
+| 11 | Deposit consumers → Temporal (Exchange Workflow, ID = Exchange ID) | `depositSeen`, `depositDropped` | Temporal signal |
+| 12 | `custody.transfer-results.v1` → P3 Exchange lifecycle | Transfer results | Kafka |
+| 13 | Deposit consumers → `-dlq` | After 5 attempts | Kafka |
+| 14 | `-dlq` → Dead-letter consumer (consumer group `exchange-service-dead-letters`) | Dead letter | Kafka |
 
 ## Six questions
 

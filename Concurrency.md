@@ -10,68 +10,46 @@
 
 ## Level 1: pipelines
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![Concurrency level 1 as five layers: initiators, entry pipelines P1, P6 and P2, the P3 lifecycle, supporting pipelines P4, P7 and P5, and vendors](img/conc_readme.svg)
 
-  G(["Guest<br/>[Persona]"]):::person
-  O(["Operator<br/>[Persona]"]):::person
-  BG["BitGo<br/>[External system]"]:::external
-  BN["Binance<br/>[External system]"]:::external
-  DI["Didit<br/>[External system]"]:::external
-  PM["Postmark<br/>[External system]"]:::external
-  CLK["Schedules<br/>[Container: platform, Spring scheduler and ShedLock]<br/>Fixed delays per job"]:::infra
-
-  P1["P1 Guest and operator requests<br/>[Data pipeline]<br/>Concern: overlapping requests on one Exchange"]:::container
-  P2["P2 Deposit intake<br/>[Data pipeline]<br/>Concern: repeated and racing webhook hints"]:::container
-  P3["P3 Exchange lifecycle<br/>[Data pipeline]<br/>deposit, screen, sweep, convert, payout or refund<br/>Concern: at-least-once requests that move coins"]:::container
-  P4["P4 Ledger posting<br/>[Data pipeline]<br/>Concern: one Posting per reference"]:::container
-  P5["P5 Notices<br/>[Data pipeline]<br/>Concern: one email per notice kind"]:::container
-  P6["P6 Vendor polling and reconciliation<br/>[Data pipeline]<br/>Concern: jobs on several instances"]:::container
-  P7["P7 Deposit Address pool<br/>[Data pipeline]<br/>Concern: one address, one holder"]:::container
-
-  G -- "Create, view, act [HTTP]" --> P1
-  O -- "Ops actions [HTTP]" --> P1
-  BG -- "Transfer webhook hint [HTTPS]" --> P2
-  CLK -- "Fixed-delay trigger" --> P6
-  CLK -- "Cleanup trigger" --> P1
-
-  P1 -- "Reserve Deposit Address [HTTP]" --> P7
-  P1 -- "Workflow start and action signals [outbox]" --> P3
-  P1 -- "Write-off Postings [Kafka]" --> P4
-  P2 -- "Deposit notifications and send results [Kafka]" --> P3
-  P2 -.-|"Shares the pool row lock"| P7
-  P1 -- "Status changes [Kafka]" --> P5
-  P3 -- "Posting requests [Kafka]" --> P4
-  P4 -- "Posting results [Kafka]" --> P3
-  P3 -- "Status changes [Kafka]" --> P5
-  P3 -- "Watch and withdraw requests [Kafka]" --> P6
-  P6 -- "Credits and withdrawal results [Kafka]" --> P3
-  P3 -- "Address release [Kafka]" --> P7
-
-  P2 -- "Fetch transfer [HTTPS]" --> BG
-  P3 -- "Sends [HTTPS]" --> BG
-  P3 -- "Venue Orders, withdrawals [HTTPS]" --> BN
-  P6 -- "Deposit and withdrawal history [HTTPS]" --> BN
-  P6 -- "Webhook registration [HTTPS]" --> BG
-  P3 -- "Deposit and address screening [HTTPS]" --> DI
-  P1 -- "Recipient Address screening [HTTP, via compliance-service]" --> DI
-  P5 -- "Email [HTTPS]" --> PM
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Blue rectangle, `[Data pipeline]` | One end-to-end pipeline; its file opens it at level 2 |
-| Stadium, grey | Persona that starts a pipeline |
-| Dashed border | External system |
-| Amber | Platform runtime that triggers work (the schedulers) |
-| Solid arrow | Data flows from one pipeline to the next, labelled with the data and transport |
-| Dotted line | Two pipelines share a lock, not data |
+| Numbered band | One layer. Read top to bottom: who starts the work, the pipelines it runs through, the vendors they call. Results also travel back up, to P3 |
+| Box | An element: name, [type], what it does or its main concern |
+| Blue box, `[Data pipeline]` | One end-to-end pipeline; its file opens it at level 2 |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | What the pipeline hands on, as `target: data`. `P7: pool lock` and `P2: shares the pool lock` mean the two pipelines share a lock, not data |
+| Dashed border | Outside the system |
+| BitGo in layers 1 and 5 | BitGo both starts work (the transfer webhook hint) and is called by the pipelines |
+| Colour | Blue: our pipelines. Purple: platform runtime that triggers work (the schedulers). Grey: people and vendors |
+
+| From → to | What it carries | Transport |
+|---|---|---|
+| Guest → P1 | Create, view, act | HTTP |
+| Operator → P1 | Ops actions | HTTP |
+| BitGo → P2 | Transfer webhook hint | HTTPS |
+| Schedules (Spring scheduler and ShedLock, fixed delays per job) → P6 | Fixed-delay trigger | in each service |
+| Schedules → P1 | Cleanup trigger | in exchange-service |
+| P1 → P7 | Reserve Deposit Address | HTTP |
+| P1 → P3 | Workflow start and action signals | outbox |
+| P1 → P4 | Write-off Postings | Kafka |
+| P1 → P5 | Status changes | Kafka |
+| P1 → Didit | Recipient Address screening | HTTP, via compliance-service |
+| P2 → P3 | Deposit notifications and send results | Kafka |
+| P2 and P7 | Share the pool row lock; no data passes | MySQL row lock |
+| P2 → BitGo | Fetch transfer | HTTPS |
+| P3 → P4 | Posting requests | Kafka |
+| P4 → P3 | Posting results | Kafka |
+| P3 → P5 | Status changes | Kafka |
+| P3 → P6 | Watch and withdraw requests | Kafka |
+| P6 → P3 | Credits and withdrawal results | Kafka |
+| P3 → P7 | Address release | Kafka |
+| P3 → BitGo | Sends | HTTPS |
+| P3 → Binance | Venue Orders, withdrawals | HTTPS |
+| P3 → Didit | Deposit and address screening | HTTPS |
+| P6 → Binance | Deposit and withdrawal history | HTTPS |
+| P6 → BitGo | Webhook registration | HTTPS |
+| P5 → Postmark | Email | HTTPS |
 
 ### The pipelines
 

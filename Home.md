@@ -7,7 +7,7 @@ A snapshot of the current (v1) architecture of crypto-swap, as one model seen th
 - **System boundary:** the five backend services, the website, and the Kafka, Temporal and MySQL they run on. BitGo, Binance, Didit, Postmark and the blockchain networks are external systems.
 - **Decisions** live in [`docs/adr`](https://github.com/Puneethkumarck/crypto-swap/tree/main/docs/adr). This model links to them and does not restate them. Where a view and an ADR disagree, the ADR wins, and the view records the difference as an open question.
 - **Language** follows [CONTEXT.md](https://github.com/Puneethkumarck/crypto-swap/blob/main/CONTEXT.md).
-- **Diagrams** are Mermaid, so GitHub renders them. Every diagram has a legend directly under it. Shared styles and element types are in [metamodel.md](Metamodel).
+- **Diagrams** are SVGs with icons, built from specs by [diagrams/build.py](Diagrams); edit the spec and rebuild, never the SVG. They draw no arrows: layers, lanes and step numbers carry order and dependency. Every diagram has a legend and a detail table directly under it. Element types are in [metamodel.md](Metamodel).
 
 ## Map of views
 

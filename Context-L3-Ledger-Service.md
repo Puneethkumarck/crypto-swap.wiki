@@ -4,48 +4,34 @@
 
 ledger-service has no vendor. It is the audit boundary for money: our double-entry record of where every coin is and whose it is ([ADR-0008](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0008-monorepo-of-five-hexagonal-services.md), [ADR-0013](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0013-crypto-amounts-beside-fiat-money.md)). Losses reach `LOSSES` only through a Write-off an operator approved ([ADR-0031](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0031-losses-are-written-off-after-an-operator-approves.md)). Paths below are relative to `ledger-service/ledger-service/src/main/java/com/cryptoswap/ledger/`.
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![ledger-service components in five hexagonal layers: callers (exchange-service, the ledger-posting-requests topic), inbound adapters (Internal Ledger API, Posting Consumer), domain (Ledger), outbound adapter (Ledger Outbox), dependencies (the ledger_service database, the ledger-posting-results topic)](img/ctx_l3_ledger_service.svg)
 
-  EX["exchange-service<br/>[Container: Spring Boot]<br/>Exchange Workflow, Ops Console API"]:::container
-  KIN[("ledger-posting-requests<br/>[Topic: Kafka]<br/>PostingRequestedEvent")]:::store
-  KOUT[("ledger-posting-results<br/>[Topic: Kafka]<br/>PostingProcessedEvent")]:::store
-
-  subgraph LES["ledger-service [Container: Spring Boot]"]
-    L1["Posting Consumer<br/>[Component: Kafka consumer]<br/>Applies posting requests once per reference"]:::component
-    L2["Ledger<br/>[Component: domain]<br/>Balanced double-entry Postings and account balances"]:::component
-    L3["Internal Ledger API<br/>[Component: REST controller]<br/>Read an Exchange's Postings and balances"]:::component
-    L4["Ledger Outbox<br/>[Component: transactional outbox]<br/>Publishes posting results"]:::component
-  end
-
-  DBL[("ledger_service<br/>[Store: MySQL]<br/>Postings, refusals, balances")]:::store
-
-  EX -- "PostingRequestedEvent [Kafka]" --> KIN
-  KIN -- "PostingRequestedEvent [Kafka]" --> L1
-  L1 -- "Posting request with its reference" --> L2
-  L2 -- "Posting recorded or refused" --> L4
-  L4 -- "PostingProcessedEvent [Kafka]" --> KOUT
-  KOUT -- "Posting results [Kafka]" --> EX
-  L2 -- "Postings, balances" --> L3
-  L3 -- "Postings of an Exchange [HTTP /internal]" --> EX
-  L2 --- DBL
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Rectangle, teal | Component of ledger-service |
-| Rectangle, blue | Neighbouring container we build |
-| Cylinder, green | Kafka topic, or the service's own database (undirected line: only this service touches it) |
-| Box titled `ledger-service [Container]` | The container; nesting means *contains* |
-| Solid arrow | Data flow, pointing the way the data moves; a read is drawn from the element that answers |
-| `[HTTP /internal]` | Synchronous call under `/internal/v1/**` ([ADR-0017](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0017-internal-routes-behind-the-network.md)) |
-| `[Kafka]` | Asynchronous event; ledger-service publishes only through its outbox ([ADR-0014](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0014-kafka-for-asynchronous-communication.md)). Topic names take the optional `RESOURCE_NAME_PREFIX`; the consumed topic has a `-dlq` dead-letter topic. |
+| Numbered band | One layer. Read top to bottom: each layer uses the one below it |
+| Box | An element: name, [type: technology], what it does |
+| Box directly under another | The lower box is what the upper one uses |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | Parts, routes or topics the element holds |
+| Dashed border | Outside the system |
+| Colour | Blue: ours, applications. Purple: platform. Green: money movers. Amber: books and checks. Teal: front door. Grey: people and vendors |
+| Box in the middle layers | A component of ledger-service; the type line starts with its ID (L1–L4) from [component-map.md](Context-Component-Map) |
+| Kafka at the top and at the bottom | The topics the service reads sit with the callers; the topics it writes, which exchange-service reads, sit with the dependencies |
+| Database box | The service's own database: only this service touches it |
+| `HTTP /internal` | Synchronous call under `/internal/v1/**` ([ADR-0017](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0017-internal-routes-behind-the-network.md)) |
+| `Kafka` | Asynchronous event; ledger-service publishes only through its outbox ([ADR-0014](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0014-kafka-for-asynchronous-communication.md)). Topic names take the optional `RESOURCE_NAME_PREFIX`; the consumed topic has a `-dlq` dead-letter topic. |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | exchange-service → `ledger-posting-requests` | `PostingRequestedEvent` | Kafka |
+| 2 | `ledger-posting-requests` → L1 Posting Consumer | `PostingRequestedEvent` | Kafka |
+| 3 | L1 → L2 Ledger | Posting request with its reference | in process |
+| 4 | L2 → L4 Ledger Outbox | Posting recorded or refused | in process |
+| 5 | L4 → `ledger-posting-results` | `PostingProcessedEvent` | Kafka |
+| 6 | `ledger-posting-results` → exchange-service | Posting results | Kafka |
+| 7 | L2 → L3 Internal Ledger API | Postings, balances | in process |
+| 8 | L3 → exchange-service | Postings of an Exchange. exchange-service asks; the data moves from L3 | HTTP `/internal` |
+| 9 | L2 — ledger_service | Postings, refusals, balances | MySQL |
 
 ## Narrative
 

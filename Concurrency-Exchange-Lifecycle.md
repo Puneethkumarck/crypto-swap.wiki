@@ -8,105 +8,48 @@
 
 ## Level 2
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![P3 Exchange lifecycle as one lane per processing unit, from the exchange-service outbox relay through the acting services to the Result Consumers](img/conc_exchange_lifecycle.svg)
 
-  subgraph EXC["exchange-service [Container: Spring Boot]"]
-    XREL["Exchange Outbox relay<br/>[Processing unit: Namastack poller, every 2 s]<br/>Starts, signals, publishes; retries for ever"]:::component
-    WF["Exchange Workflow<br/>[Processing unit: Temporal Workflow, ID = Exchange ID]<br/>Waits, timers, signals by reference"]:::component
-    XWF["Extra Deposit Workflow<br/>[Processing unit: Temporal Workflow, one per extra deposit]"]:::component
-    ACT["Workflow Activities<br/>[Processing unit: Temporal Activity worker]<br/>Stage and request in one transaction"]:::component
-    RC["Result Consumers<br/>[Processing unit: Kafka consumer group exchange-service]<br/>9 bindings, one record per poll"]:::component
-    TEX[("exchange<br/>[Store: table, optimistic version]")]:::store
-    TOUT[("exchange_outbox_record<br/>[Store: table]")]:::store
-  end
-
-  TMP["Temporal<br/>[Container: workflow engine]<br/>Task queue exchange-workflow"]:::infra
-
-  KREQ[("custody.transfer-requests.v1<br/>venue-watch-deposit-commands<br/>venue-place-order-commands<br/>venue-withdraw-commands<br/>compliance-deposit-screening-requests<br/>compliance-address-screening-requests<br/>[Topic]")]:::store
-  KRES[("custody.transfer-results.v1<br/>venue-venue-order-status-notifications<br/>compliance-deposit-screening-results<br/>compliance-address-screening-results<br/>[Topic]")]:::store
-
-  subgraph CUC["custody-service [Container: Spring Boot]"]
-    TXE["Transfer Executor<br/>[Processing unit: Kafka consumer group custody-service]<br/>requestTransfer, claim 30 s"]:::component
-    TTR[("transfer<br/>[Store: table, unique reference, claimed_until]")]:::store
-  end
-
-  subgraph VEC["venue-service [Container: Spring Boot]"]
-    VW["Deposit Watch intake<br/>[Processing unit: Kafka consumer group venue-service]<br/>watchDeposit"]:::component
-    VO["Venue Order Executor<br/>[Processing unit: Kafka consumer group venue-service]<br/>placeVenueOrder, claim 30 s"]:::component
-    VWD["Withdrawal Executor<br/>[Processing unit: Kafka consumer group venue-service]<br/>withdraw, claim 30 s"]:::component
-    TVE[("deposit_watch, venue_order,<br/>venue_withdrawal<br/>[Store: tables, unique reference]")]:::store
-  end
-
-  subgraph COC["compliance-service [Container: Spring Boot]"]
-    SC["Screening Consumers<br/>[Processing unit: Kafka consumer group compliance-service]<br/>deposit and address screening"]:::component
-    TSC[("deposit_screening, address_screening<br/>[Store: tables, unique reference]")]:::store
-  end
-
-  RELAYS["custody, venue and compliance outbox relays<br/>[Processing unit: Namastack poller in each service]<br/>5 retries, then FAILED"]:::component
-  BG["BitGo<br/>[External system]"]:::external
-  BN["Binance<br/>[External system]"]:::external
-  DI["Didit<br/>[External system]"]:::external
-  P2["P2 Deposit intake<br/>[Data pipeline]"]:::container
-  P4["P4 Ledger posting<br/>[Data pipeline]"]:::container
-  P5["P5 Notices<br/>[Data pipeline]"]:::container
-  P6["P6 Vendor polling<br/>[Data pipeline]"]:::container
-  P7["P7 Deposit Address pool<br/>[Data pipeline]"]:::container
-
-  XREL -- "Start, signal-with-start, operator signals [gRPC]" --> TMP
-  TMP -- "Workflow tasks" --> WF
-  TMP -- "Workflow tasks" --> XWF
-  WF -- "Schedule Activity" --> TMP
-  TMP -- "Activity tasks" --> ACT
-  ACT -- "Stage change" --> TEX
-  ACT -- "Request, same transaction" --> TOUT
-  XREL -- "Poll NEW records" --> TOUT
-  XREL -- "Requests keyed by Exchange ID [Kafka]" --> KREQ
-  XREL -- "Posting requests [Kafka]" --> P4
-  XREL -- "Status changes [Kafka]" --> P5
-  XREL -- "Address release [Kafka]" --> P7
-
-  KREQ -- "RequestTransferCommand" --> TXE
-  KREQ -- "WatchDepositCommand" --> VW
-  KREQ -- "PlaceVenueOrderCommand" --> VO
-  KREQ -- "WithdrawCommand" --> VWD
-  KREQ -- "Screening requests" --> SC
-  TXE -- "Claim, send attempt, outcome" --> TTR
-  TXE -- "Look-up, send under sequenceId [HTTPS]" --> BG
-  VW -- "Open watch" --> TVE
-  VO -- "Claim, placement, fill" --> TVE
-  VO -- "Find or place by client order ID [HTTPS]" --> BN
-  VWD -- "Claim, send attempt" --> TVE
-  VWD -- "History look-up, withdraw [HTTPS]" --> BN
-  SC -- "Screen [HTTPS]" --> DI
-  SC -- "Decision" --> TSC
-  TTR -- "Outbox, same transaction" --> RELAYS
-  TVE -- "Outbox, same transaction" --> RELAYS
-  TSC -- "Outbox, same transaction" --> RELAYS
-  RELAYS -- "Results keyed by Exchange ID [Kafka]" --> KRES
-  TVE -- "Open watches and withdrawals" --> P6
-  P6 -- "Credits, withdrawal results [Kafka]" --> RC
-  P2 -- "Deposits, drops, send confirmations [Kafka]" --> RC
-  P4 -- "Posting results [Kafka]" --> RC
-  KRES -- "One record per poll" --> RC
-  RC -- "Signal by reference [gRPC]" --> TMP
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Teal rectangle, `[Processing unit: ...]` | Something triggered on its own |
-| Green cylinder | Data collection: `[Store: table]` or `[Topic]`; a cylinder that lists several topics groups them by direction |
-| Teal box outside the containers | The three services' outbox relays drawn once; each runs inside its own service and reads only that service's outbox table |
-| Amber | Platform runtime |
-| Dashed border | External system |
-| Blue rectangle | Another pipeline |
-| Edge label | The data element, and the transport when it leaves the container |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step. Numbers order the steps within a lane and match the table below; lanes run side by side |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| Lane per processing unit | One unit and what it touches. A column is a kind of step, not a moment: what starts it, what it claims, stores or decides, what it sends |
+| Red `RULE` card | A retry rule of that unit |
+| Card colour | Blue: exchange-service. Green: custody- and venue-service. Amber: compliance-service. Purple: Temporal, Kafka or another pipeline. Grey: vendor call |
+| Service outbox relays lane | The three services' outbox relays drawn once; each runs inside its own service and reads only that service's outbox table |
+| Containers | exchange-, custody-, venue- and compliance-service are Spring Boot containers; Temporal is the workflow engine |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | Exchange Outbox relay (Namastack poller, every 2 s; retries for ever) → `exchange_outbox_record` | Poll NEW records | MySQL |
+| 2 | Exchange Outbox relay → Temporal | Start, signal-with-start, operator signals | gRPC |
+| 3 | Temporal (task queue `exchange-workflow`) → Exchange Workflow (ID = Exchange ID), Extra Deposit Workflow (one per extra deposit) | Workflow tasks | Temporal |
+| 4 | Exchange Workflow → Temporal | Schedule Activity | Temporal |
+| 5 | Temporal → Workflow Activities (Temporal Activity worker) | Activity tasks | Temporal |
+| 6 | Workflow Activities → `exchange` (optimistic version), `exchange_outbox_record` | Stage change; request, same transaction | MySQL |
+| 7 | Exchange Outbox relay → request topics: `custody.transfer-requests.v1`, `venue-watch-deposit-commands`, `venue-place-order-commands`, `venue-withdraw-commands`, `compliance-deposit-screening-requests`, `compliance-address-screening-requests`; and P4, P5, P7 | Requests keyed by Exchange ID; Posting requests (P4); Status changes (P5); address release (P7) | Kafka |
+| 8 | `custody.transfer-requests.v1` → Transfer Executor (consumer group `custody-service`, `requestTransfer`, claim 30 s) | `RequestTransferCommand` | Kafka |
+| 9 | Transfer Executor → `transfer` (unique reference, `claimed_until`) | Claim, send attempt, outcome | MySQL |
+| 10 | Transfer Executor → BitGo | Look-up, send under `sequenceId` | HTTPS |
+| 11 | `venue-watch-deposit-commands` → Deposit Watch intake (consumer group `venue-service`, `watchDeposit`) | `WatchDepositCommand` | Kafka |
+| 12 | Deposit Watch intake → `deposit_watch` (unique reference) | Open watch | MySQL |
+| 13 | `deposit_watch`, `venue_withdrawal` → P6 Vendor polling | Open watches and withdrawals | MySQL |
+| 14 | `venue-place-order-commands` → Venue Order Executor (consumer group `venue-service`, `placeVenueOrder`, claim 30 s) | `PlaceVenueOrderCommand` | Kafka |
+| 15 | Venue Order Executor → `venue_order` (unique reference) | Claim, placement, fill | MySQL |
+| 16 | Venue Order Executor → Binance | Find or place by client order ID | HTTPS |
+| 17 | `venue-withdraw-commands` → Withdrawal Executor (consumer group `venue-service`, `withdraw`, claim 30 s) | `WithdrawCommand` | Kafka |
+| 18 | Withdrawal Executor → `venue_withdrawal` (unique reference) | Claim, send attempt | MySQL |
+| 19 | Withdrawal Executor → Binance | History look-up, withdraw | HTTPS |
+| 20 | Both screening request topics → Screening Consumers (consumer group `compliance-service`) | Deposit and address screening requests | Kafka |
+| 21 | Screening Consumers → Didit | Screen | HTTPS |
+| 22 | Screening Consumers → `deposit_screening`, `address_screening` (unique reference) | Decision | MySQL |
+| 23 | custody, venue and compliance outbox relays (Namastack poller in each service; 5 retries, then FAILED) ← `transfer`, venue tables, screening tables | Outbox, same transaction as the change | MySQL |
+| 24 | Service outbox relays → result topics: `custody.transfer-results.v1`, `venue-venue-order-status-notifications`, `compliance-deposit-screening-results`, `compliance-address-screening-results` | Results keyed by Exchange ID | Kafka |
+| 25 | Result topics, P2 (deposits, drops, send confirmations), P4 (Posting results), P6 (credits, withdrawal results) → Result Consumers (consumer group `exchange-service`, 9 bindings) | One record per poll | Kafka |
+| 26 | Result Consumers → Temporal | Signal by reference | gRPC |
 
 ## Six questions
 

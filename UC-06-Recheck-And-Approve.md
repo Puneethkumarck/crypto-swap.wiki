@@ -13,61 +13,40 @@
 
 ## Sequence
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  participant SP as Status Page
-  participant GAPI as Guest API
-  participant TOK as Action Tokens
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant VAPI as Internal Venue API
-  participant OUT as Exchange Outbox
-  participant NOT as Notifier
-
-  WF->>ACT: checkAmountReceived [Temporal Activity, at most 10 attempts]
-  ACT->>VAPI: GET /internal/v1/quotes send receive, through the Estimator [HTTP]
-  VAPI-->>ACT: venue terms
-  ACT->>ACT: limits on the amount received, fresh Estimate, expected receive scaled from the original
-  alt outside the limits
-    ACT-->>WF: OUTSIDE_LIMITS, refund with reason AMOUNT_OUTSIDE_LIMITS
-  else fresh Estimate at most 2 percent worse
-    ACT-->>WF: WITHIN_LIMITS, request the sweep (UC-07)
-  else more than 2 percent worse
-    ACT->>OUT: Stage AWAITING_APPROVAL, fresh Estimate, deadline now plus 24 h, Status change [outbox row, same MySQL transaction]
-    ACT-->>WF: DRIFTED with the deadline
-    OUT-->>NOT: ExchangeStatusChangedEvent Awaiting Approval [Kafka exchange-exchange-status-notifications]
-    opt the Guest gave an email
-      NOT-->>G: notice with both Estimates and a link with a new action token [HTTPS Postmark API]
-    end
-    G->>SP: open the private link or the emailed link
-    SP->>GAPI: GET /v1/guest/exchanges/:exchangeId [HTTPS]
-    GAPI-->>SP: original and fresh Estimate side by side, deadline
-    G->>SP: Approve or Decline
-    SP->>GAPI: POST /v1/guest/exchanges/:exchangeId/approval answer, action secret, Idempotency-Key [HTTPS]
-    GAPI->>TOK: admits the secret or an action token under 7 days old
-    GAPI->>OUT: answer saved with its key, ApprovalSignalEntry [outbox row, same MySQL transaction]
-    GAPI-->>SP: 200 ExchangeResponse
-    OUT-->>WF: signal approvalAnswered [Temporal]
-    WF->>ACT: closeApproval, at the answer or when the 24 h timer fires
-    alt APPROVED
-      ACT-->>WF: APPROVED, request the sweep (UC-07), no second check
-    else DECLINED
-      ACT-->>WF: DECLINED, refund with reason ESTIMATE_DECLINED
-    else no answer by the deadline
-      ACT-->>WF: TIMED_OUT recorded, refund with reason APPROVAL_TIMED_OUT
-    end
-  end
-```
+![UC-06: the Estimate is re-checked and, on a drift, the Guest approves or declines, as 23 numbered steps](img/uc06_recheck_and_approve.svg)
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: Temporal Activity, HTTP request or in-process call |
-| `-->>` | Reply, or an asynchronous message: a Kafka event, a Temporal signal or an email |
-| `[outbox row]` | Written in the same MySQL transaction as the change; the Exchange Outbox relays it after commit |
-| `:exchangeId` | Path placeholder; Mermaid text cannot hold braces |
-| 2 percent, 24 h | `EXCHANGE_APPROVAL_THRESHOLD` 0.02 and `EXCHANGE_APPROVAL_TIMEOUT` PT24H, both configuration |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Dashed bar from an outbox or the Notifier | An asynchronous message: a Kafka event, a Temporal signal or an email |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity, at most 10 attempts |
+| 2 | `GET /internal/v1/quotes` with send and receive, through the Estimator, over HTTP |
+| 4 | Limits on the amount received, a fresh Estimate, and the expected receive amount scaled from the original |
+| 5 | Refund with reason `AMOUNT_OUTSIDE_LIMITS` |
+| 6, 8 | "2 percent" is `EXCHANGE_APPROVAL_THRESHOLD` 0.02, configuration |
+| 6, 21 | Request the sweep (UC-07); after APPROVED there is no second check |
+| 7 | Stage `AWAITING_APPROVAL`, the fresh Estimate, deadline now plus 24 h (`EXCHANGE_APPROVAL_TIMEOUT` PT24H, configuration) and the Status change, as an outbox row in the same MySQL transaction; the Exchange Outbox relays it after commit |
+| 9 | `ExchangeStatusChangedEvent` Awaiting Approval on Kafka `exchange-exchange-status-notifications` |
+| 10 | Notice with both Estimates and a link with a new action token, over HTTPS to the Postmark API |
+| 11 | The private link or the emailed link |
+| 12 | `GET /v1/guest/exchanges/:exchangeId` over HTTPS |
+| 13 | Original and fresh Estimate side by side, and the deadline |
+| 15 | `POST /v1/guest/exchanges/:exchangeId/approval` with the answer, action secret and `Idempotency-Key`, over HTTPS |
+| 16 | The action secret, or an action token under 7 days old |
+| 17 | The answer saved with its key and an `ApprovalSignalEntry` outbox row, in the same MySQL transaction; relayed after commit |
+| 18 | 200 `ExchangeResponse` |
+| 19 | Temporal signal `approvalAnswered` |
+| 20 | At the answer, or when the 24 h timer fires |
+| 22 | Refund with reason `ESTIMATE_DECLINED` |
+| 23 | `TIMED_OUT` recorded; refund with reason `APPROVAL_TIMED_OUT` |
 
 ## Narrative
 

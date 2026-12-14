@@ -29,74 +29,42 @@
 
 This drawing overlays the production target. It adds no element the deployment view lacks; it groups them by how far each is trusted.
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![Trust boundaries: internet, edge and operator access, private network applications, private network data and vendor proxy, vendors](img/persp_security.svg)
 
-  subgraph ZINET["Internet [Trust zone: untrusted]"]
-    G(["Guest<br/>[Persona]<br/>Browser keeps the action secret"]):::person
-    BGW["BitGo webhook sender<br/>[External system]<br/>HMAC signed, used only as a hint"]:::external
-  end
-
-  subgraph ZEDGE["Edge [Trust zone: ingress, product UNDECIDED]"]
-    ING["Ingress<br/>[Container: platform]<br/>TLS, one origin, strips and sets X-Client-IP"]:::infra
-  end
-
-  subgraph ZOPS["Operator access [Trust zone: VPN or bastion, UNDECIDED]"]
-    O(["Operator<br/>[Persona]<br/>Bearer key, only its SHA-256 is stored"]):::person
-  end
-
-  subgraph ZPRIV["Private network [Trust zone: admitted by the network alone, ADR-0017]"]
-    WEB["website<br/>[Container: Next.js]"]:::container
-    EX["exchange-service<br/>[Container: Spring Boot]<br/>Guest, ops and internal routes"]:::container
-    CU["custody-service<br/>[Container: Spring Boot]<br/>Webhook and internal routes"]:::container
-    OTH["venue-, ledger-, compliance-service<br/>[Container: Spring Boot]<br/>Internal routes only"]:::container
-    BX["BitGo Express<br/>[Container: vendor proxy, placement UNDECIDED]<br/>Holds wallet passphrases"]:::infra
-    DATA[("MySQL and Kafka<br/>[Store]<br/>One database per service")]:::store
-  end
-
-  subgraph ZVEND["Vendors and SaaS [Trust zone: outbound HTTPS only]"]
-    BG["BitGo<br/>[External system]<br/>Holds the keys, ADR-0004"]:::external
-    BN["Binance<br/>[External system]"]:::external
-    DI["Didit<br/>[External system]"]:::external
-    PM["Postmark<br/>[External system]<br/>Receives the Guest email"]:::external
-    TC["Temporal Cloud<br/>[External system]<br/>No client credential configured"]:::external
-  end
-
-  G -- "Pages and /v1/guest/** [HTTPS]" --> ING
-  BGW -- "/webhooks/bitgo/** [HTTPS]" --> ING
-  ING -- "Every other path [HTTP]" --> WEB
-  ING -- "/v1/guest/** with X-Client-IP [HTTP]" --> EX
-  ING -- "/webhooks/{vendor}/** [HTTP]" --> CU
-  O -- "/ops/v1/** with Bearer key [HTTP]" --> EX
-  EX -- "/internal/v1/** with no credential [HTTP]" --> CU
-  EX -- "/internal/v1/** with no credential [HTTP]" --> OTH
-  EX -- "Own database and topics [JDBC, Kafka]" --> DATA
-  CU -- "Own database and topics [JDBC, Kafka]" --> DATA
-  OTH -- "Own databases and topics [JDBC, Kafka]" --> DATA
-  CU -- "Wallet calls [HTTP]" --> BX
-  BX -- "Signed sends [HTTPS]" --> BG
-  OTH -- "Venue Orders, withdrawals [HTTPS]" --> BN
-  OTH -- "Screening [HTTPS]" --> DI
-  EX -- "Email notice [HTTPS]" --> PM
-  EX -- "Worker and client [gRPC]" --> TC
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Subgraph | A trust zone. A connection that crosses a subgraph edge crosses a trust boundary |
-| Stadium, grey | Persona |
-| Blue | Our code |
-| Amber | Platform or vendor proxy we would run |
-| Green cylinder | Stores |
-| Dashed border | External system |
-| Arrow | From the element that opens the connection, labelled with the route and the protocol |
-| `UNDECIDED` | The ADRs require the zone; no product is chosen |
+| Numbered band | One layer and its trust zone, from least trusted (1) to the vendors (5). Read top to bottom: each layer uses the one below it. Bands 3 and 4 are one zone, the private network |
+| Box | An element: name, [type: technology], what it does |
+| Box directly under another | The lower box is what the upper one uses |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | Parts, routes or topics the element holds |
+| Dashed border | Outside the system |
+| Colour | Blue: our code. Teal: the ingress. Purple: the vendor proxy we would run. Green: stores. Grey: people and vendors |
+| Dashed group in a band | A trust zone inside the band, named with how it is admitted |
+| Chip on a strip | What crosses that trust boundary, and the credential or signature it carries |
+| `UNDECIDED` | The ADRs require the zone or the part; no product or placement is chosen |
+
+### Connections across the boundaries
+
+Each row is one connection, from the element that opens it.
+
+| From | To | Route and protocol |
+|---|---|---|
+| Guest | Ingress | Pages and `/v1/guest/**` [HTTPS] |
+| BitGo webhook sender | Ingress | `/webhooks/bitgo/**` [HTTPS] |
+| Ingress | website | Every other path [HTTP] |
+| Ingress | exchange-service | `/v1/guest/**` with `X-Client-IP` [HTTP] |
+| Ingress | custody-service | `/webhooks/{vendor}/**` [HTTP] |
+| Operator | exchange-service | `/ops/v1/**` with Bearer key [HTTP] |
+| exchange-service | custody-service | `/internal/v1/**` with no credential [HTTP] |
+| exchange-service | venue-, ledger-, compliance-service | `/internal/v1/**` with no credential [HTTP] |
+| exchange-service, custody-service, venue-, ledger-, compliance-service | MySQL and Kafka | Own database and topics [JDBC, Kafka] |
+| custody-service | BitGo Express | Wallet calls [HTTP] |
+| BitGo Express | BitGo | Signed sends [HTTPS] |
+| venue-, ledger-, compliance-service | Binance | Venue Orders, withdrawals [HTTPS] |
+| venue-, ledger-, compliance-service | Didit | Screening [HTTPS] |
+| exchange-service | Postmark | Email notice [HTTPS] |
+| exchange-service | Temporal Cloud | Worker and client [gRPC] |
 
 ## Requirements
 

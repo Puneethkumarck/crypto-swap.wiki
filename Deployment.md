@@ -17,55 +17,19 @@ Each fact is tagged **observed** (read in the file named) or **assumed** (inferr
 
 ## Level 1: provider landscape
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![Provider landscape as four layers: people, what the system runs on, vendors, what delivers and administers it](img/dep_readme_1.svg)
 
-  G(["Guest<br/>[Persona: external]"]):::person
-  O(["Operator<br/>[Persona: internal]"]):::person
-  DEV(["Maintainer and coding agents<br/>[Persona: employee, agent]"]):::person
-
-  subgraph USES["What the system runs on"]
-    LAP["Developer laptop<br/>[Provider: own hardware]<br/>Docker engine, JDK 25, Node"]:::infra
-    TUN["ngrok or cloudflared<br/>[External system: tunnel, local only]"]:::external
-    HOST["Production hosting<br/>[Provider: UNDECIDED]<br/>Ingress, private network, compute,<br/>MySQL, Kafka"]:::infra
-    TC["Temporal Cloud<br/>[External system: SaaS, target, ADR-0005]"]:::external
-  end
-
-  subgraph VENDORS["Vendors [External systems]"]
-    BG["BitGo<br/>[External system]<br/>Test environment; production later"]:::external
-    BN["Binance<br/>[External system]<br/>Production only; stubbed locally"]:::external
-    DI["Didit<br/>[External system]<br/>Sandbox; production later"]:::external
-    PM["Postmark<br/>[External system]<br/>Test token; production later"]:::external
-    RPC["Ethereum Hoodi public RPC<br/>[External system: testnet node]<br/>Read by the Binance stub"]:::external
-  end
-
-  subgraph DELIVERS["What delivers and administers it"]
-    GH["GitHub<br/>[Provider]<br/>Repository, Issues, Actions,<br/>Actions cache; Packages planned"]:::infra
-    DH["Docker Hub<br/>[External system: image registry]"]:::external
-    REG["Maven Central, Gradle Plugin Portal,<br/>npm registry, JDK and Node downloads<br/>[External system: package registries]"]:::external
-    ANT["Anthropic<br/>[Provider]<br/>Claude Code agents,<br/>engineering standards as artifacts"]:::infra
-  end
-
-  G --- HOST
-  O --- HOST
-  DEV --- LAP
-  DEV --- GH
-  DEV --- ANT
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, grey | Persona, as in the context view |
+| Numbered band | One group of providers: what the system runs on, its vendors, what delivers and administers it |
+| Box | A provider or external system: name, [type], what it supplies |
+| Chips in a persona box | The providers that persona works with. Access routes start at level 3 |
+| Chips in a provider box | What it holds or supplies |
+| Dashed strip between layers | How the upper layer relates to the lower one |
 | Amber | A provider of infrastructure or tooling that we run or administer |
 | Dashed border | External system: a vendor, or a service we use as supplied (Temporal Cloud, registries, the tunnel) |
+| Grey, solid border | Persona, as in the context view |
 | `UNDECIDED` | No choice made; see open questions |
-| Line | Who works with which provider. Access arrows start at level 3 |
 
 ### Narrative
 
@@ -75,54 +39,20 @@ Production needs a hosting provider for the ingress, the private network, the se
 
 ## Level 2: environment allocation
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![Environment allocation: columns for local sandbox, workstation build and CI, production target; layers for code, platform, vendors, shared images and shared source](img/dep_readme_2.svg)
 
-  subgraph ENVLOCAL["Local sandbox [Environment]"]
-    LHOST["Host processes<br/>[Resource: laptop OS]<br/>5 service JVMs, next dev"]:::container
-    LCOMP["Compose project crypto-swap-local<br/>[Resource: Docker]<br/>MySQL, Kafka, Temporal dev server,<br/>bitgo-express, binance-stub, nginx"]:::infra
-    LVEN["BitGo test, Didit sandbox,<br/>Postmark test token<br/>[Resource: vendor test accounts]"]:::external
-  end
-
-  subgraph ENVCI["Workstation build and CI [Environments, same shape]"]
-    CRUN["ubuntu-latest runner, or the laptop<br/>[Resource: GitHub Actions, or own hardware]<br/>Gradle, test JVMs"]:::container
-    CTC["Testcontainers per suite<br/>[Resource: Docker]<br/>MySQL, Kafka, Temporal dev server"]:::infra
-    CWM["WireMock in the test JVM<br/>[Resource: in-process]<br/>BitGo, Binance, Didit, Postmark stubs"]:::external
-  end
-
-  subgraph ENVPROD["Production [Environment: TARGET, NOT BUILT]"]
-    PING["Ingress<br/>[Resource: UNDECIDED]"]:::infra
-    PNET["Private network: services, MySQL, Kafka<br/>[Resource: UNDECIDED]"]:::container
-    PTC["Temporal Cloud namespace<br/>[External system: SaaS]"]:::external
-    PVEN["BitGo, Binance, Didit, Postmark<br/>[Resource: production accounts]"]:::external
-  end
-
-  subgraph SHARED["Shared by every environment"]
-    SREPO["crypto-swap repository on GitHub<br/>[Resource: source of every build]"]:::infra
-    SIMG["Pinned image tags: mysql 8.4,<br/>apache/kafka 4.4.0, temporalio/temporal 1.10.1<br/>[Resource: Docker Hub]"]:::infra
-  end
-
-  SREPO --- ENVLOCAL
-  SREPO --- ENVCI
-  SREPO -.- ENVPROD
-  SIMG --- LCOMP
-  SIMG --- CTC
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Subgraph | One environment, or the resources shared by all |
+| Column, with a dashed frame and its label in layer 1 | One environment. Workstation build and CI share one column |
+| Numbered band | One kind of resource, the same for every environment |
+| Box | A resource: name, [type], what it holds |
+| Chips in a box | What the resource runs, or which environments use it |
 | Blue | Where our own code runs |
-| Amber | Platform resources we run but do not write |
-| Dashed border | Vendor accounts or their stand-ins |
-| Solid line | Observed use of a shared resource |
-| Dotted line | Target use; nothing deploys today |
+| Purple | Platform resources we run but do not write, and the resources shared by all |
+| Dashed border | Vendor accounts, their stand-ins, or a supplied service (Temporal Cloud) |
+| `observed` | Observed use of a shared resource |
+| `target` | Target use; nothing deploys today |
+| `UNDECIDED` | No choice made; see open questions |
 
 ### Narrative
 

@@ -18,205 +18,154 @@ Four diagrams, one per route:
 
 ## 10.1 Refund from custody
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  participant WEB as Status Page
-  participant GAPI as Guest API
-  participant CAPI as Internal Custody API
-  participant CMP as Internal Compliance API
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant SCR as Screening Consumers
-  participant TX as Transfer Executor
-  participant BG as BitGo
-  participant RC as Result Consumers
-  participant LED as Posting Consumer
+![UC-10.1: the Refund Address is screened again and the deposit is refunded from custody, as 23 numbered steps](img/uc10_refund_a_deposit_1.svg)
 
-  WF->>ACT: request refund, reason [Temporal Activity]
-  alt no Refund Address on file
-    ACT-->>WF: Stage REFUND_ADDRESS_MISSING, Status Refund Pending
-    G->>WEB: Refund Address, action secret or token
-    WEB->>GAPI: POST /v1/guest/exchanges/id/refund-address, Idempotency-Key [HTTP]
-    GAPI->>CAPI: validate address for the Asset sent [HTTP /internal]
-    GAPI->>CMP: screen address, ref exchangeId:REFUND_ADDRESS:G [HTTP /internal]
-    CMP-->>GAPI: proceed
-    GAPI->>WF: refundAddressGiven, through the outbox [Temporal signal]
-  end
-  ACT->>SCR: AddressScreeningRequest, ref exchangeId:REFUND_SCREENING_TRIGGERED:n [Kafka compliance-address-screening-requests]
-  SCR->>RC: AddressScreeningDecision [Kafka compliance-address-screening-results]
-  RC->>WF: addressScreened [Temporal signal]
-  alt proceed
-    WF->>ACT: apply proceed [Temporal Activity]
-    opt BTC or ETH
-      ACT->>CAPI: GET /internal/v1/network-fees/asset [HTTP /internal]
-    end
-    ACT->>TX: RequestTransferCommand REFUND, ref exchangeId:REFUND_TRIGGERED [Kafka custody.transfer-requests.v1]
-    TX->>BG: send from the deposit wallet, sequenceId [HTTPS]
-    TX->>RC: TransferSettledEvent [Kafka custody.transfer-results.v1]
-    RC->>WF: transferSettled [Temporal signal]
-    WF->>ACT: REFUND_COMPLETED, Status Refunded [Temporal Activity]
-    ACT->>LED: PostingRequestedEvent, ref exchangeId:REFUND_POSTING_TRIGGERED [Kafka ledger-posting-requests]
-    LED->>RC: PostingProcessedEvent POSTED [Kafka ledger-posting-results]
-    RC->>WF: depositPosted, the Posting result [Temporal signal]
-    WF->>ACT: REFUND_POSTING_COMPLETED, start the cooldown (UC-11) [Temporal Activity]
-  else hold, refuse or no decision in time
-    WF->>ACT: REFUND_SCREENING_FAILED, log at ERROR [Temporal Activity]
-    Note over WF: waits with no timeout for an operator (UC-18)
-  end
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `actor` | A persona |
-| `participant` | A component from the [component map](Context-Component-Map) |
-| `[HTTP]`, `[HTTP /internal]`, `[HTTPS]` | Synchronous call: public route, private-network route (ADR-0017), vendor API |
-| `[Kafka topic]` | Asynchronous event written through the sender's outbox (ADR-0014). Replies from custody, compliance and ledger go out through their own outboxes. |
-| `[Temporal signal]`, `[Temporal Activity]` | A signal into the Workflow, or an Activity the Workflow runs |
-| Dashed arrow | The Activity's answer back to the Workflow |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Custody API, Compliance API | The Internal Custody API and the Internal Compliance API, on the private network (ADR-0017) |
+| Kafka topic in a step | Written through the sender's outbox (ADR-0014). Replies from custody, compliance and ledger go out through their own outboxes |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity, with the reason |
+| 2 | Stage `REFUND_ADDRESS_MISSING`, Status Refund Pending |
+| 3 | The Guest gives the Refund Address with the action secret or an emailed token |
+| 4 | `POST /v1/guest/exchanges/{id}/refund-address` with an `Idempotency-Key` (HTTP) |
+| 5 | Private-network route (HTTP /internal) |
+| 6 | Private-network route, reference `exchangeId:REFUND_ADDRESS:G` |
+| 8 | Temporal signal `refundAddressGiven`, sent through the outbox |
+| 9 | Kafka `compliance-address-screening-requests`, reference `exchangeId:REFUND_SCREENING_TRIGGERED:n` |
+| 10 | Kafka `compliance-address-screening-results` |
+| 11 | Temporal signal |
+| 12 | Temporal Activity |
+| 13 | `GET /internal/v1/network-fees/{asset}` (HTTP /internal) |
+| 14 | Kafka `custody.transfer-requests.v1`, reference `exchangeId:REFUND_TRIGGERED` |
+| 15 | Send from the deposit wallet with a `sequenceId` (HTTPS) |
+| 16 | Kafka `custody.transfer-results.v1` |
+| 17 | Temporal signal |
+| 18 | Temporal Activity: Stage `REFUND_COMPLETED`, Status Refunded |
+| 19 | Kafka `ledger-posting-requests`, reference `exchangeId:REFUND_POSTING_TRIGGERED` |
+| 20 | Kafka `ledger-posting-results` |
+| 21 | Temporal signal carrying the Posting result |
+| 22 | Temporal Activity: Stage `REFUND_POSTING_COMPLETED`, then the cooldown starts (UC-11) |
+| 23 | Temporal Activity: Stage `REFUND_SCREENING_FAILED`, logged at ERROR |
 
 **Narrative.** The Workflow asks an Activity for the refund. With no Refund Address on file, the Exchange waits in Refund Pending. The Guest gives an address on the status page, with the action secret or an emailed token. The Guest API validates the address with custody-service and screens it with compliance-service before it records anything. It then signals the Workflow through the outbox. Before any send, the Activity screens the address on file again under a numbered reference. A proceed runs the refund in the same Activity. For BTC and ETH it first reads the network-fee estimate and sends the deposit less the fee. USDT and USDC are sent whole. custody-service sends under a claim (ADR-0022) and reports the result. The refund is then posted with no `MARGIN` entry, and the Deposit Address cooldown starts.
 
 ## 10.2 Holding move of an unclaimed deposit, and a later claim
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor G as Guest
-  actor OP as Operator
-  participant GAPI as Guest API
-  participant OAPI as Ops Console API
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant CAPI as Internal Custody API
-  participant TX as Transfer Executor
-  participant RC as Result Consumers
-  participant LED as Posting Consumer
+![UC-10.2: an unclaimed deposit moves to the holding wallet and a later claim is refunded from it, as 19 numbered steps](img/uc10_refund_a_deposit_2.svg)
 
-  Note over WF: REFUND_ADDRESS_MISSING, timer set to entry time plus EXCHANGE_HOLDING_MOVE_DELAY
-  WF->>ACT: holding-move timer fired, decide from the record [Temporal Activity]
-  opt BTC or ETH
-    ACT->>CAPI: GET /internal/v1/network-fees/asset [HTTP /internal]
-  end
-  alt deposit larger than twice the fee
-    ACT->>TX: RequestTransferCommand MOVE_TO_HOLDING, ref exchangeId:HOLDING_MOVE_TRIGGERED [Kafka custody.transfer-requests.v1]
-    TX->>RC: TransferSettledEvent [Kafka custody.transfer-results.v1]
-    RC->>WF: transferSettled [Temporal signal]
-    WF->>ACT: HOLDING_MOVE_COMPLETED [Temporal Activity]
-    ACT->>LED: PostingRequestedEvent, ref exchangeId:HOLDING_POSTING_TRIGGERED [Kafka ledger-posting-requests]
-    LED->>RC: PostingProcessedEvent [Kafka ledger-posting-results]
-    RC->>WF: depositPosted [Temporal signal]
-    WF->>ACT: HOLDING_POSTING_COMPLETED, start the cooldown (UC-11) [Temporal Activity]
-  else too small to move
-    ACT-->>WF: REFUND_UNAVAILABLE, Status Failed, nothing to refund
-  end
-  G->>GAPI: POST refund-address with action secret [HTTP]
-  GAPI-->>G: refund state ADDRESS_HELD, held for an operator
-  OP->>OAPI: POST /ops/v1/exchanges/id/held-refund-address, RELEASE [HTTP]
-  OAPI->>WF: refundAddressGiven, through the outbox [Temporal signal]
-  WF->>ACT: screen the address, then REFUND_FROM_HOLDING, ref exchangeId:HOLDING_REFUND_TRIGGERED [Temporal Activity]
-  ACT->>TX: RequestTransferCommand REFUND_FROM_HOLDING [Kafka custody.transfer-requests.v1]
-  TX->>RC: TransferSettledEvent [Kafka custody.transfer-results.v1]
-  RC->>WF: transferSettled, then the refund Posting as in 10.1 [Temporal signal]
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
-| `Note over WF` | A durable Workflow timer (ADR-0024) |
-| `alt` / `else` | The Activity decides from the Exchange record when the timer fires |
-| Step 16 | Address screening as in 10.1, steps 9 to 11, under the next `REFUND_SCREENING_TRIGGERED` number |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it. The first is a durable Workflow timer (ADR-0024) |
+| `alt` frame | The Activity decides from the Exchange record when the timer fires |
+| Custody API | The Internal Custody API, on the private network (ADR-0017) |
+| Kafka topic in a step | Written through the sender's outbox (ADR-0014). Replies from custody, compliance and ledger go out through their own outboxes |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity |
+| 2 | `GET /internal/v1/network-fees/{asset}` (HTTP /internal) |
+| 3 | Kafka `custody.transfer-requests.v1`, reference `exchangeId:HOLDING_MOVE_TRIGGERED` |
+| 4 | Kafka `custody.transfer-results.v1` |
+| 5 | Temporal signal |
+| 6 | Temporal Activity: Stage `HOLDING_MOVE_COMPLETED` |
+| 7 | Kafka `ledger-posting-requests`, reference `exchangeId:HOLDING_POSTING_TRIGGERED` |
+| 8 | Kafka `ledger-posting-results` |
+| 9 | Temporal signal |
+| 10 | Temporal Activity: Stage `HOLDING_POSTING_COMPLETED`, then the cooldown starts (UC-11) |
+| 11 | Stage `REFUND_UNAVAILABLE`, Status Failed, nothing to refund |
+| 12 | `POST` refund-address with the action secret (HTTP) |
+| 13 | Refund state `ADDRESS_HELD`, held for an operator |
+| 14 | `POST /ops/v1/exchanges/{id}/held-refund-address`, `RELEASE` (HTTP) |
+| 15 | Temporal signal `refundAddressGiven`, sent through the outbox |
+| 16 | Temporal Activity. Address screening as in 10.1, steps 9 to 11, under the next `REFUND_SCREENING_TRIGGERED` number; then `REFUND_FROM_HOLDING`, reference `exchangeId:HOLDING_REFUND_TRIGGERED` |
+| 17 | Kafka `custody.transfer-requests.v1` |
+| 18 | Kafka `custody.transfer-results.v1` |
+| 19 | Temporal signal, then the refund Posting as in 10.1 |
 
 **Narrative.** A deposit with no Refund Address waits up to the holding-move delay, 7 days by default. When the timer fires, the Activity reads the fee estimate for BTC and ETH. A deposit worth more than twice the fee moves to the single holding wallet, less the fee, and is posted as still owed to the Guest. That lets the Deposit Address go after its cooldown. The claim never expires. A Guest's address given after the move is held for an operator, who releases or refuses it. Once released, the address is screened again and the refund is sent from the holding wallet, posted against `HOLDING_WALLET`. A Guest's address given before the timer fires goes straight to 10.1.
 
 ## 10.3 Sell-back of a converted deposit
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor OP as Operator
-  participant OAPI as Ops Console API
-  participant OBX as Exchange Outbox
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant VOX as Venue Order Executor
-  participant BN as Binance
-  participant RC as Result Consumers
-  participant LED as Posting Consumer
-  participant WO as Write-offs
+![UC-10.3: an operator's RETURN sells a converted deposit back, as 16 numbered steps](img/uc10_refund_a_deposit_3.svg)
 
-  Note over WF: stopped in PAYOUT_FAILED, or in VENUE_ORDER_FAILED after a part conversion
-  OP->>OAPI: POST /ops/v1/exchanges/id/recovery, action RETURN, reason [HTTP]
-  OAPI->>OBX: order, RETURN_FROM_VENUE action, signal entry in one transaction
-  OBX->>WF: recoveryOrdered [Temporal signal]
-  WF->>ACT: request sell-back [Temporal Activity]
-  ACT->>VOX: PlaceVenueOrderCommand, receive Asset back to send Asset, ref exchangeId:VENUE_ORDER_TRIGGERED:n [Kafka venue-place-order-commands]
-  VOX->>BN: place Venue Order [HTTPS]
-  VOX->>RC: VenueOrderSettledEvent [Kafka venue-venue-order-status-notifications]
-  RC->>WF: venueOrderSettled [Temporal signal]
-  WF->>ACT: apply sell-back, request its Posting [Temporal Activity]
-  ACT->>LED: PostingRequestedEvent, ref exchangeId:VENUE_ORDER_POSTING_TRIGGERED:n [Kafka ledger-posting-requests]
-  LED->>RC: PostingProcessedEvent [Kafka ledger-posting-results]
-  RC->>WF: depositPosted [Temporal signal]
-  WF->>ACT: settle the yield against the swept amount [Temporal Activity]
-  alt shortfall
-    ACT->>WO: pending write-off, origin exchangeId:VENUE_RETURN_SHORTFALL, through the outbox
-    Note over WO: an operator approves or rejects it (UC-19)
-    WO->>WF: shortfallSettled, posted or rejected, through the outbox [Temporal signal]
-  else surplus
-    ACT->>LED: surplus Posting, ref exchangeId:VENUE_RETURN_SURPLUS_POSTING_TRIGGERED [Kafka ledger-posting-requests]
-  end
-  Note over WF: goes on to the screened return in 10.4
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
 | Sell-back | A Venue Order in the reverse direction, numbered after the forward Venue Orders |
 | Shortfall | What the sell-back's yield leaves short of the swept amount, written off to `LOSSES` only after approval (ADR-0031) |
+
+| Step | Detail |
+|---|---|
+| 1 | `POST /ops/v1/exchanges/{id}/recovery`, action `RETURN`, reason (HTTP) |
+| 2 | The order, the `RETURN_FROM_VENUE` operator action and the signal entry in one transaction |
+| 3 | Temporal signal |
+| 4 | Temporal Activity |
+| 5 | Kafka `venue-place-order-commands`: receive Asset back to send Asset, reference `exchangeId:VENUE_ORDER_TRIGGERED:n` |
+| 6 | HTTPS |
+| 7 | Kafka `venue-venue-order-status-notifications` |
+| 8 | Temporal signal |
+| 9 | Temporal Activity |
+| 10 | Kafka `ledger-posting-requests`, reference `exchangeId:VENUE_ORDER_POSTING_TRIGGERED:n` |
+| 11 | Kafka `ledger-posting-results` |
+| 12 | Temporal signal |
+| 13 | Temporal Activity |
+| 14 | Origin `exchangeId:VENUE_RETURN_SHORTFALL`, through the outbox |
+| 15 | Temporal signal, posted or rejected, through the outbox |
+| 16 | Kafka `ledger-posting-requests`, reference `exchangeId:VENUE_RETURN_SURPLUS_POSTING_TRIGGERED` |
 
 **Narrative.** After a payout that cannot land, or a part conversion, an operator orders a `RETURN`. The order, its operator action and the Workflow signal commit together (ADR-0026). The Workflow sells the bought Asset back for the Asset sent and posts each sell-back. A shortfall becomes a pending write-off. Its approval or rejection signals the Workflow. A surplus is posted. The Guest then gets the whole swept amount back. A part filled, rejected or timed-out sell-back stops in `VENUE_SELL_BACK_FAILED` for an operator's retry.
 
 ## 10.4 Screened return from the Venue
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant SCR as Screening Consumers
-  participant WX as Withdrawal Executor
-  participant BN as Binance
-  participant RC as Result Consumers
-  participant LED as Posting Consumer
+![UC-10.4: the screened return of the swept amount from the Venue, as 15 numbered steps](img/uc10_refund_a_deposit_4.svg)
 
-  WF->>ACT: request the return's screening [Temporal Activity]
-  alt Refund Address on file
-    ACT->>SCR: AddressScreeningRequest, ref exchangeId:REFUND_SCREENING_TRIGGERED:n [Kafka compliance-address-screening-requests]
-    SCR->>RC: AddressScreeningDecision [Kafka compliance-address-screening-results]
-    RC->>WF: addressScreened [Temporal signal]
-    alt proceed
-      WF->>ACT: VENUE_RETURN_TRIGGERED, Status Failed [Temporal Activity]
-      ACT->>WX: WithdrawCommand, swept amount, ref exchangeId:VENUE_RETURN_TRIGGERED [Kafka venue-withdraw-commands]
-      WX->>BN: withdraw to the Refund Address, withdrawOrderId [HTTPS]
-      WX->>RC: WithdrawalSettledEvent [Kafka venue-withdrawal-status-notifications]
-      RC->>WF: payoutSettled [Temporal signal]
-      WF->>ACT: VENUE_RETURN_COMPLETED, Status Refunded [Temporal Activity]
-      ACT->>LED: PostingRequestedEvent, ref exchangeId:VENUE_RETURN_POSTING_TRIGGERED [Kafka ledger-posting-requests]
-      LED->>RC: PostingProcessedEvent [Kafka ledger-posting-results]
-      RC->>WF: depositPosted, then the cooldown (UC-11) [Temporal signal]
-    else hold, refuse or timeout
-      WF->>ACT: REFUND_SCREENING_FAILED, coins stay at the Venue [Temporal Activity]
-    end
-  else no Refund Address
-    ACT-->>WF: VENUE_RETURN_ADDRESS_MISSING, Status Refund Pending
-    Note over WF: no holding move and no deadline, a Guest address is held for an operator
-  end
-```
-
-| Element | Meaning |
+| Notation | Meaning |
 |---|---|
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
 | `payoutSettled` | The return's withdrawal result reaches the Workflow on the payout's signal |
 | `withdrawOrderId` | venue-service's last guard against a second withdrawal (ADR-0022) |
+
+| Step | Detail |
+|---|---|
+| 1 | Temporal Activity |
+| 2 | Kafka `compliance-address-screening-requests`, reference `exchangeId:REFUND_SCREENING_TRIGGERED:n` |
+| 3 | Kafka `compliance-address-screening-results` |
+| 4 | Temporal signal |
+| 5 | Temporal Activity: Stage `VENUE_RETURN_TRIGGERED`, Status Failed |
+| 6 | Kafka `venue-withdraw-commands`, swept amount, reference `exchangeId:VENUE_RETURN_TRIGGERED` |
+| 7 | Withdrawal to the Refund Address with `withdrawOrderId` (HTTPS) |
+| 8 | Kafka `venue-withdrawal-status-notifications` |
+| 9 | Temporal signal |
+| 10 | Temporal Activity: Stage `VENUE_RETURN_COMPLETED`, Status Refunded |
+| 11 | Kafka `ledger-posting-requests`, reference `exchangeId:VENUE_RETURN_POSTING_TRIGGERED` |
+| 12 | Kafka `ledger-posting-results` |
+| 13 | Temporal signal |
+| 14 | Temporal Activity: Stage `REFUND_SCREENING_FAILED`; the coins stay at the Venue |
+| 15 | Stage `VENUE_RETURN_ADDRESS_MISSING`, Status Refund Pending |
 
 **Narrative.** The return withdraws from the Venue, so the Venue takes its fee from the amount and no fee estimate is read. The Refund Address is screened first. A proceed publishes the withdrawal in the same Activity. The completed return is posted like a payout: `OWED_TO_GUESTS` against `VENUE`, the fee to `NETWORK_FEES`, rounding left at the Venue to `MARGIN`.
 

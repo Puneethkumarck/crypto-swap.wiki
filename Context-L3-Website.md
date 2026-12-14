@@ -4,56 +4,38 @@
 
 The website is a Next.js 16 site (`website/src`). Its pages are served by the Next.js server, but every call to the Guest API is made by browser code, so the action secret never passes through the website's server ([ADR-0009](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0009-exchange-id-to-view-action-secret-to-act.md), [ADR-0012](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0012-guest-and-webhook-access.md)). The website and the Guest API share one origin behind the ingress ([ADR-0023](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0023-website-and-guest-api-share-one-origin.md)). Its look and accessibility rules are in [ADR-0032](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0032-the-website-has-its-own-identity-and-meets-wcag-2-2-aa.md) and `DESIGN.md`.
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![website components in five layers: the Guest; the pages (Information Pages, Tracker, Exchange Form, Status Page); browser local storage and the Guest API Client; the Ingress; and, behind it, the website's Next.js server and exchange-service](img/ctx_l3_website.svg)
 
-  G(["Guest<br/>[Persona: external]<br/>Swaps one coin for another, no account"]):::person
-  ING["Ingress<br/>[Container: platform, nginx locally]<br/>One origin; forwards only public routes"]:::infra
-  EX["exchange-service<br/>[Container: Spring Boot]<br/>Guest API, Estimator, Exchange Workflow"]:::container
-  LS[("Browser local storage<br/>[Store: Web Storage]<br/>Exchanges made in this browser, with their action secrets")]:::store
-
-  subgraph WEB["website [Container: Next.js 16]"]
-    W1["Exchange Form<br/>[Component: React page]<br/>Pair, amount, Estimate, addresses, action secret, create"]:::component
-    W2["Status Page<br/>[Component: React page]<br/>Status, Deposit Address, approval and refund forms"]:::component
-    W3["Tracker<br/>[Component: React page]<br/>Find an Exchange by Exchange ID or private link"]:::component
-    W4["Information Pages<br/>[Component: React pages]<br/>How it works, FAQ, terms, privacy, AML/KYC, support"]:::component
-    W5["Guest API Client<br/>[Component: generated TypeScript]<br/>Typed calls to /v1/guest, from the OpenAPI document"]:::component
-  end
-
-  G <-- "Page requests / pages [HTTPS]" --> ING
-  ING <-- "Page requests / HTML and scripts [HTTP]" --> WEB
-  W4 -- "How it works, FAQ, terms, policies, support form" --> G
-  G -- "Pair, amount, addresses, email" --> W1
-  W1 -- "Estimate, deposit instructions, private link" --> G
-  G <-- "Refund Address, approval answer / Status, next step" --> W2
-  G -- "Exchange ID or private link" --> W3
-  W3 -- "Exchange ID, action secret from the fragment" --> W2
-  W1 -- "Exchange and action secret" --> LS
-  LS -- "Kept Exchanges and their action secrets" --> W3
-  LS -- "Action secret of this Exchange" --> W2
-  W1 -- "Estimate request; creation with action secret and Idempotency-Key" --> W5
-  W2 -- "Exchange read; Refund Address or answer with action secret" --> W5
-  W5 <-- "Requests / Assets, pairs, limits, Estimates, Exchange views [HTTPS /v1/guest, same origin]" --> ING
-  ING <-- "/v1/guest/** requests / answers [HTTP]" --> EX
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, grey | Persona |
-| Rectangle, teal | Component of the website |
-| Rectangle, blue | Neighbouring container we build |
-| Rectangle, amber | Platform container we run but do not write |
-| Cylinder, green | Store (here, the browser's own storage) |
-| Box titled `website [Container]` | The container; nesting means *contains* |
-| Solid arrow | Data flow, pointing the way the data moves, labelled with the data and `[transport]` when it crosses a container |
-| Two-headed arrow | Both directions; the label reads `out / in` from the left-hand element |
-| `[HTTPS /v1/guest, same origin]` | Browser call to the Guest API through the ingress (ADR-0023) |
+| Numbered band | One layer. Read top to bottom: each layer uses the one below it |
+| Box | An element: name, [type: technology], what it does |
+| Box directly under another | The lower box is what the upper one uses |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | Parts, routes or topics the element holds |
+| Dashed border | Outside the system |
+| Colour | Blue: ours, applications. Purple: platform. Green: money movers. Amber: books and checks. Teal: front door. Grey: people and vendors |
+| Box in layers 2 and 3 | A component of the website; the type line starts with its ID (W1–W5) from [component-map.md](Context-Component-Map). Green: the browser's own storage |
+| Layer 5 | The website container's Next.js server, and the neighbouring container, behind the Ingress |
+| `/v1/guest`, same origin | Browser call to the Guest API through the ingress ([ADR-0023](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0023-website-and-guest-api-share-one-origin.md)) |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | Guest ↔ Ingress | Out: page requests. Back: pages | HTTPS |
+| 2 | Ingress ↔ website (Next.js server) | Out: page requests. Back: HTML and scripts | HTTP |
+| 3 | W4 Information Pages → Guest | How it works, FAQ, terms, policies, support form | — |
+| 4 | Guest → W1 Exchange Form | Pair, amount, addresses, email | — |
+| 5 | W1 → Guest | Estimate, deposit instructions, private link | — |
+| 6 | Guest ↔ W2 Status Page | Out: Refund Address, approval answer. Back: Status, next step | — |
+| 7 | Guest → W3 Tracker | Exchange ID or private link | — |
+| 8 | W3 → W2 | Exchange ID, action secret from the fragment | — |
+| 9 | W1 → Browser local storage | Exchange and action secret | — |
+| 10 | Browser local storage → W3 | Kept Exchanges and their action secrets | — |
+| 11 | Browser local storage → W2 | Action secret of this Exchange | — |
+| 12 | W1 → W5 Guest API Client | Estimate request; creation with action secret and `Idempotency-Key` | — |
+| 13 | W2 → W5 | Exchange read; Refund Address or answer with action secret | — |
+| 14 | W5 ↔ Ingress | Out: requests. Back: Assets, pairs, limits, Estimates, Exchange views | HTTPS `/v1/guest`, same origin |
+| 15 | Ingress ↔ exchange-service | Out: `/v1/guest/**` requests. Back: answers | HTTP |
 
 ## Narrative
 

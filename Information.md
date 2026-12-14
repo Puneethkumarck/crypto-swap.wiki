@@ -15,68 +15,46 @@
 
 ## Overview: who owns which tables
 
-Each service owns its own MySQL database (ADR-0008, [L2 containers](Context-L2-Containers)). Foreign keys exist only inside one database. Across services a record names another by value: the Exchange ID, the Deposit Address, the BitGo transfer ID, or an idempotency reference. The diagram groups each service's domain tables and draws every reference that crosses a group.
+Each service owns its own MySQL database (ADR-0008, [L2 containers](Context-L2-Containers)). Foreign keys exist only inside one database. Across services a record names another by value: the Exchange ID, the Deposit Address, the BitGo transfer ID, or an idempotency reference. The diagram groups each service's domain tables, and each group names in chips the groups it refers to; the table under it gives every reference that crosses a group.
 
-```mermaid
-flowchart LR
-  classDef store fill:#bbf7d0,stroke:#166534
+![Who owns which tables: exchange-service, custody-service, venue-service, ledger-service and compliance-service table groups, with the groups each refers to](img/info_readme.svg)
 
-  subgraph DBX["exchange_service [Store: MySQL]"]
-    XEX[("Exchanges<br/>exchange, exchange_stage_history,<br/>exchange_extra_deposit")]:::store
-    XACC[("Guest access<br/>exchange_action_token, exchange_notice,<br/>exchange_action_link_reissue")]:::store
-    XCRE[("Creation guard<br/>exchange_creation_request, exchange_creation_attempt,<br/>exchange_creation_pause, exchange_creation_pause_history")]:::store
-    XOPS[("Operator trail<br/>exchange_operator_action")]:::store
-    XUN[("Unassigned deposits<br/>exchange_unassigned_deposit and its<br/>history, return orders, Posting retries")]:::store
-    XWO[("Write-offs<br/>exchange_write_off and its<br/>history and orders")]:::store
-  end
-  subgraph DBC["custody_service [Store: MySQL]"]
-    CPOOL[("Deposit Address pool<br/>deposit_address_pool, deposit_address")]:::store
-    CDEP[("Deposits<br/>deposit, deposit_status_history")]:::store
-    CTR[("Transfers<br/>transfer, transfer_status_history")]:::store
-  end
-  subgraph DBV["venue_service [Store: MySQL]"]
-    VW[("Deposit watches<br/>deposit_watch and its history")]:::store
-    VO[("Venue Orders<br/>venue_order and its history")]:::store
-    VWD[("Withdrawals<br/>venue_withdrawal and its history")]:::store
-  end
-  subgraph DBL["ledger_service [Store: MySQL]"]
-    LP[("Postings<br/>posting, posting_entry,<br/>posting_refusal, posting_reference")]:::store
-  end
-  subgraph DBO["compliance_service [Store: MySQL]"]
-    OS[("Screenings<br/>address_screening, deposit_screening")]:::store
-    OR[("Reviews<br/>review_decision, kyc_document")]:::store
-  end
-
-  XACC -- "exchange_id FK" --> XEX
-  XOPS -.->|"subject = Exchange ID"| XEX
-  XCRE -.->|"exchange_id = Exchange ID"| XEX
-  XWO -.->|"exchange_id = Exchange ID"| XEX
-  XWO -.->|"deposit_address"| XUN
-  XEX -.->|"deposit_address"| CPOOL
-  XEX -.->|"deposit.transferId"| CDEP
-  XUN -.->|"transfer_id, deposit_address"| CDEP
-  CPOOL -.->|"exchange_id = Exchange ID"| XEX
-  CDEP -.->|"exchange_id = Exchange ID"| XEX
-  CTR -.->|"exchange_id, idempotency_reference"| XEX
-  CTR -.->|"deposit_transfer_id, deposit_address"| CDEP
-  VW -.->|"exchange_id, idempotency_reference"| XEX
-  VO -.->|"exchange_id, idempotency_reference"| XEX
-  VWD -.->|"exchange_id, idempotency_reference"| XEX
-  LP -.->|"exchange_id, reference"| XEX
-  LP -.->|"deposit_address"| CPOOL
-  LP -.->|"reference = writeOffId prefix"| XWO
-  OS -.->|"exchange_id, reference"| XEX
-  OS -.->|"unassigned_deposit_id"| XUN
-  OR -.->|"exchange_id, deposit_reference"| XEX
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Green cylinder | A group of tables in one service's database, owned by that service only |
-| Subgraph | One service's database, named as in the L2 view |
-| Solid arrow | A declared foreign key inside one database |
-| Dashed arrow | A reference by value, with no foreign key; it points from the table that holds the value to the table it names |
+| Numbered band | One service's database, owned by that service only. exchange-service's six groups take two bands |
+| Box | A group of tables: name, [database · store], the tables |
+| Chip `→ Group` | This group names a row of that group by value, with no foreign key. `(FK)`: a declared foreign key inside one database. The table below gives the columns |
+| Dashed group in a band | One service's database, where a band holds two |
+| Colour | Blue: exchange-service. Green: custody and venue, the money movers. Amber: ledger and compliance, books and checks |
 | "Exchange ID" | `exchange.public_id`, the random UUID the Guest sees. Inside exchange-service, child tables point to `exchange.id`, the internal time-ordered ID, instead. Every other service stores the Exchange ID. |
+
+### References across groups
+
+Each row points from the group that holds the value to the group it names.
+
+| From | To | Column | Kind |
+|---|---|---|---|
+| Guest access | Exchanges | `exchange_id` | Declared FK |
+| Operator trail | Exchanges | `subject` = Exchange ID | By value |
+| Creation guard | Exchanges | `exchange_id` = Exchange ID | By value |
+| Write-offs | Exchanges | `exchange_id` = Exchange ID | By value |
+| Write-offs | Unassigned deposits | `deposit_address` | By value |
+| Exchanges | Deposit Address pool | `deposit_address` | By value |
+| Exchanges | Deposits | `deposit.transferId` | By value |
+| Unassigned deposits | Deposits | `transfer_id`, `deposit_address` | By value |
+| Deposit Address pool | Exchanges | `exchange_id` = Exchange ID | By value |
+| Deposits | Exchanges | `exchange_id` = Exchange ID | By value |
+| Transfers | Exchanges | `exchange_id`, `idempotency_reference` | By value |
+| Transfers | Deposits | `deposit_transfer_id`, `deposit_address` | By value |
+| Deposit watches | Exchanges | `exchange_id`, `idempotency_reference` | By value |
+| Venue Orders | Exchanges | `exchange_id`, `idempotency_reference` | By value |
+| Withdrawals | Exchanges | `exchange_id`, `idempotency_reference` | By value |
+| Postings | Exchanges | `exchange_id`, `reference` | By value |
+| Postings | Deposit Address pool | `deposit_address` | By value |
+| Postings | Write-offs | `reference` = writeOffId prefix | By value |
+| Screenings | Exchanges | `exchange_id`, `reference` | By value |
+| Screenings | Unassigned deposits | `unassigned_deposit_id` | By value |
+| Reviews | Exchanges | `exchange_id`, `deposit_reference` | By value |
 
 Outbox and ShedLock tables are left out. Each service file lists them.
 

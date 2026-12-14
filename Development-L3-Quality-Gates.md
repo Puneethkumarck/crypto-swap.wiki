@@ -6,62 +6,18 @@ Sources: `Makefile`, root `build.gradle`, each service's `build.gradle` and `<se
 
 ## Pipeline
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![Quality gates as a board: make fast and make check as entry points over rows for the root build, each service build and the website, with fast steps on the left and the steps check adds on the right](img/dev_l3_quality_gates.svg)
 
-  MF["make fast<br/>[Pipeline: ./gradlew fast]"]:::infra
-  MC["make check<br/>[Pipeline: ./gradlew check, at most 4 workers]"]:::infra
-
-  subgraph GFAST["fast [Pipeline: no containers]"]
-    subgraph GREPO["Repository-wide [Root build]"]
-      F1["verifyVersionPins"]:::component
-      F2["verifySharedArchitectureRules"]:::component
-      F3["verifyNoFixedTestPorts"]:::component
-      F4["verifyCommentRule"]:::component
-    end
-    subgraph GJAVA["Each service build [Gradle included build]"]
-      F5["spotlessCheck"]:::component
-      F6["compileJava with Error Prone,<br/>NullAway, -Werror"]:::component
-      F7["Checkstyle, comment rule"]:::component
-      F8["test: unit tests, Workflow tests,<br/>replay, jqwik Ledger properties"]:::component
-      F9["architectureTest: ArchUnit"]:::component
-    end
-    subgraph GWEB["website [Gradle included build, npm]"]
-      F10["prettierCheck"]:::component
-      F11["eslint: action-secret rule,<br/>no direct fetch"]:::component
-      F12["typecheck: tsc --noEmit"]:::component
-      F13["unitTest: Vitest, client drift,<br/>design tokens, axe"]:::component
-    end
-  end
-
-  subgraph GCHECK["check adds [Pipeline: needs Docker]"]
-    C1["integrationTest: Testcontainers<br/>MySQL, Kafka, Temporal, WireMock"]:::component
-    C2["businessTest: service on a random port"]:::component
-    C3["jacocoTestCoverageVerification<br/>80% line, 70% branch"]:::component
-    C4["pitest on domain, 70%"]:::component
-    C5["japicmp on each -api module<br/>SKIPPED: no baseline"]:::component
-    C6["nextBuild: next build"]:::component
-  end
-
-  MF --> GFAST
-  MC --> GFAST
-  MC --> GCHECK
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Amber | A pipeline entry point (`make` target) |
-| Subgraph | A group of steps; the title names the build that owns them |
-| Teal | One pipeline step (a Gradle task) |
-| `SKIPPED` | Wired, but does nothing today |
+| Column header | The gate: `make fast` runs the first two columns; `make check` runs those and adds the last two |
+| Row | The build that owns the steps: the repository-wide root build, each service's included build, the website's included build. The top row holds the `make` entry points |
+| Card | One pipeline step, a Gradle task. Cards carry no numbers: the steps in each group run in parallel (`org.gradle.parallel`), in no order |
+| Wide amber card | A `make` entry point; its width covers the steps it runs |
+| Label on a card | `FAST` or `CHECK`: the gate the step belongs to. Red: the step fails the gate |
+| Grey card, `SKIPPED` | Wired, but does nothing today |
 
-The metamodel has no style for pipelines or steps; this view reuses `infra` and `component` for them. The steps in each group run in parallel (`org.gradle.parallel`); the diagram does not show an order.
+The metamodel has no notation for pipelines or steps; this view uses a board, with one card per step.
 
 ## What each step catches
 

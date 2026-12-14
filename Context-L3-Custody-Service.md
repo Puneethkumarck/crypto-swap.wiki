@@ -4,71 +4,47 @@
 
 custody-service holds our access to BitGo, the custody vendor that holds the keys ([ADR-0004](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0004-custody-vendor-holds-keys.md)). Nothing else in crypto-swap reaches BitGo or its credentials. Paths below are relative to `custody-service/custody-service/src/main/java/com/cryptoswap/custody/`.
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![custody-service components in five hexagonal layers: callers (exchange-service, Kafka request topics, the Ingress), inbound adapters (Internal Custody API, consumers, Custody Jobs, BitGo Webhook Receiver), domain (Deposit Address Pool, Transfer Executor, Deposit Tracker), outbound adapters (BitGo Wallet Adapter, Custody Outbox), dependencies (BitGo, the custody_service database, Kafka result topics)](img/ctx_l3_custody_service.svg)
 
-  EX["exchange-service<br/>[Container: Spring Boot]<br/>Guest and Ops APIs, Exchange Workflow"]:::container
-  ING["Ingress<br/>[Container: platform, nginx locally]<br/>One origin; forwards only public routes"]:::infra
-  KIN[("custody request topics<br/>[Topic: Kafka]<br/>custody.transfer-requests.v1, custody.deposit-address-releases.v1")]:::store
-  KOUT[("custody result topics<br/>[Topic: Kafka]<br/>custody.deposit-notifications.v1, custody.deposit-dropped-notifications.v1, custody.transfer-results.v1")]:::store
-  BG["BitGo<br/>[External system: custody vendor]<br/>Holds keys, Deposit Addresses, sends"]:::external
-
-  subgraph CUS["custody-service [Container: Spring Boot]"]
-    C1["Internal Custody API<br/>[Component: REST controller]<br/>Reserve Deposit Address, pool level, address validation, network fees"]:::component
-    C2["BitGo Webhook Receiver<br/>[Component: REST controller]<br/>/webhooks/bitgo/transfers; passes the raw body and signature on to C4"]:::component
-    C3["Deposit Address Pool<br/>[Component: domain + consumer]<br/>Slots per Asset, reservation claim, cooldown, release"]:::component
-    C4["Deposit Tracker<br/>[Component: domain]<br/>Checks the webhook signature, fetches the transfer, emits deposit and dropped notifications; keeps webhooks registered"]:::component
-    C5["Transfer Executor<br/>[Component: domain + consumer]<br/>Sends sweeps, refunds and returns under a claim"]:::component
-    C6["BitGo Wallet Adapter<br/>[Component: HTTP client]<br/>BitGo Express calls"]:::component
-    C7["Custody Jobs<br/>[Component: scheduled jobs]<br/>Webhook reconciliation, overdue-confirmation alert"]:::component
-    C8["Custody Outbox<br/>[Component: transactional outbox]<br/>Publishes deposit and transfer events"]:::component
-  end
-
-  DBC[("custody_service<br/>[Store: MySQL]<br/>Pool slots, deposits, transfers and claims")]:::store
-
-  EX <-- "Exchange ID, address to validate, Asset / Deposit Address, validation result, network-fee estimate [HTTP /internal]" --> C1
-  C1 -- "Reservation for an Exchange ID" --> C3
-  C1 -- "Address to verify, Asset for a fee estimate" --> C6
-  EX -- "RequestTransferCommand, ReleaseDepositAddressCommand [Kafka]" --> KIN
-  KIN -- "ReleaseDepositAddressCommand [Kafka]" --> C3
-  KIN -- "RequestTransferCommand [Kafka]" --> C5
-  BG -- "Transfer webhook [HTTPS]" --> ING
-  ING -- "/webhooks/bitgo/transfers [HTTP] (assumed)" --> C2
-  C2 -- "Raw body and signature header" --> C4
-  C6 -- "Transfer details" --> C4
-  C4 -- "Outgoing send seen" --> C5
-  C3 -- "New address request" --> C6
-  C5 -- "Send under a committed claim" --> C6
-  C6 <-- "Address, send, webhook and look-up requests / addresses, transfers, fee estimates [HTTPS via BitGo Express]" --> BG
-  C7 -- "Webhook reconciliation" --> C4
-  C7 -- "Overdue confirmation check" --> C5
-  C4 -- "Deposit and dropped notifications" --> C8
-  C5 -- "Transfer settled" --> C8
-  C8 -- "DepositNotification, DepositDroppedNotification, TransferSettledEvent [Kafka]" --> KOUT
-  KOUT -- "Deposit and transfer results [Kafka]" --> EX
-  C3 --- DBC
-  C4 --- DBC
-  C5 --- DBC
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Rectangle, teal | Component of custody-service |
-| Rectangle, blue | Neighbouring container we build |
-| Amber | Platform container (ingress) |
-| Cylinder, green | Kafka topics, or the service's own database (undirected line: only this service touches it) |
-| Rectangle, dashed border | External system |
-| Box titled `custody-service [Container]` | The container; nesting means *contains* |
-| Solid arrow | Data flow, pointing the way the data moves |
-| Two-headed arrow | Both directions; the label reads `out / in` from the left-hand element |
-| `[HTTP /internal]` | Synchronous call under `/internal/v1/**` ([ADR-0017](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0017-internal-routes-behind-the-network.md)) |
-| `[Kafka]` | Asynchronous event; custody-service publishes only through its outbox ([ADR-0014](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0014-kafka-for-asynchronous-communication.md)) |
+| Numbered band | One layer. Read top to bottom: each layer uses the one below it |
+| Box | An element: name, [type: technology], what it does |
+| Box directly under another | The lower box is what the upper one uses |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | Parts, routes or topics the element holds |
+| Dashed border | Outside the system |
+| Colour | Blue: ours, applications. Purple: platform. Green: money movers. Amber: books and checks. Teal: front door. Grey: people and vendors |
+| Box in the middle layers | A component of custody-service; the type line starts with its ID (C1–C8) from [component-map.md](Context-Component-Map). The Consumers box is not a component: it is the Kafka consumer parts of C3 and C5, drawn in the inbound layer where their package (`application/stream`) sits |
+| Kafka at the top and at the bottom | The topics the service reads sit with the callers; the topics it writes, which exchange-service reads, sit with the dependencies |
+| Database box | The service's own database: only this service touches it |
+| `route assumed` | A flow stated in an ADR but not found in a deployment config; see the elements table |
+| `HTTP /internal` | Synchronous call under `/internal/v1/**` ([ADR-0017](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0017-internal-routes-behind-the-network.md)) |
+| `Kafka` | Asynchronous event; custody-service publishes only through its outbox ([ADR-0014](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0014-kafka-for-asynchronous-communication.md)) |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | exchange-service ↔ C1 Internal Custody API | Out: Exchange ID, address to validate, Asset. Back: Deposit Address, validation result, network-fee estimate | HTTP `/internal` |
+| 2 | C1 → C3 Deposit Address Pool | Reservation for an Exchange ID | in process |
+| 3 | C1 → C6 BitGo Wallet Adapter | Address to verify, Asset for a fee estimate | in process |
+| 4 | exchange-service → custody request topics | `RequestTransferCommand`, `ReleaseDepositAddressCommand` on `custody.transfer-requests.v1`, `custody.deposit-address-releases.v1` | Kafka |
+| 5 | Request topics → C3 | `ReleaseDepositAddressCommand` | Kafka |
+| 6 | Request topics → C5 Transfer Executor | `RequestTransferCommand` | Kafka |
+| 7 | BitGo → Ingress | Transfer webhook | HTTPS |
+| 8 | Ingress → C2 BitGo Webhook Receiver | `/webhooks/bitgo/transfers` (assumed) | HTTP |
+| 9 | C2 → C4 Deposit Tracker | Raw body and signature header | in process |
+| 10 | C6 → C4 | Transfer details | in process |
+| 11 | C4 → C5 | Outgoing send seen | in process |
+| 12 | C3 → C6 | New address request | in process |
+| 13 | C5 → C6 | Send under a committed claim | in process |
+| 14 | C6 ↔ BitGo | Out: address, send, webhook and look-up requests. Back: addresses, transfers, fee estimates | HTTPS via BitGo Express |
+| 15 | C7 Custody Jobs → C4 | Webhook reconciliation | in process |
+| 16 | C7 → C5 | Overdue confirmation check | in process |
+| 17 | C4 → C8 Custody Outbox | Deposit and dropped notifications | in process |
+| 18 | C5 → C8 | Transfer settled | in process |
+| 19 | C8 → custody result topics | `DepositNotification`, `DepositDroppedNotification`, `TransferSettledEvent` on `custody.deposit-notifications.v1`, `custody.deposit-dropped-notifications.v1`, `custody.transfer-results.v1` | Kafka |
+| 20 | Result topics → exchange-service | Deposit and transfer results | Kafka |
+| 21 | C3, C4, C5 — custody_service | Pool slots, deposits, transfers and claims | MySQL |
 
 ## Narrative
 

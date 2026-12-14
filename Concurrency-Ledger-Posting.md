@@ -6,64 +6,37 @@
 
 ## Level 2
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![P4 Ledger posting as numbered steps in six lanes: Operator, exchange-service, tables, Kafka, ledger-service, Temporal](img/conc_ledger_posting.svg)
 
-  subgraph EXC["exchange-service [Container: Spring Boot]"]
-    REQ["Posting requesters<br/>[Processing unit: Activities, HTTP requests, consumers]<br/>Workflow Activities, Write-offs, Unassigned Deposits"]:::component
-    XREL["Exchange Outbox relay<br/>[Processing unit: Namastack poller, every 2 s]"]:::component
-    PRC["postingResult consumer<br/>[Processing unit: Kafka consumer group exchange-service]"]:::component
-    TOUT[("exchange_outbox_record<br/>[Store: table]")]:::store
-    TWO[("exchange_write_off,<br/>exchange_unassigned_deposit<br/>[Store: tables]")]:::store
-  end
-
-  KPR[("ledger-posting-requests<br/>[Topic]")]:::store
-  KPRD[("ledger-posting-requests-dlq<br/>[Topic]")]:::store
-  KRS[("ledger-posting-results<br/>[Topic]")]:::store
-
-  subgraph LEC["ledger-service [Container: Spring Boot]"]
-    PC["Posting Consumer<br/>[Processing unit: Kafka consumer group ledger-service]"]:::component
-    LREL["Ledger Outbox relay<br/>[Processing unit: Namastack poller, every 2 s]<br/>5 retries, then FAILED"]:::component
-    LDL["Dead-letter consumer<br/>[Processing unit: Kafka consumer group ledger-service-dead-letters]"]:::component
-    API["Internal Ledger API<br/>[Processing unit: HTTP request, read-only]"]:::component
-    TPO[("posting, posting_entry, posting_refusal<br/>[Store: tables, unique reference]")]:::store
-    TBAL[("account_balance_view<br/>[Store: view]")]:::store
-    TLO[("ledger_service_outbox_record<br/>[Store: table]")]:::store
-  end
-
-  TMP["Temporal<br/>[Container: workflow engine]"]:::infra
-  OPS(["Operator<br/>[Persona]"]):::person
-
-  REQ -- "PostingRequestedEvent, same transaction" --> TOUT
-  XREL -- "Poll NEW records" --> TOUT
-  XREL -- "Key: Exchange ID or Deposit Address [Kafka]" --> KPR
-  KPR -- "Batch per poll" --> PC
-  PC -- "Posting or refusal" --> TPO
-  PC -- "PostingProcessedEvent, same transaction" --> TLO
-  PC -- "After 3 attempts [Kafka]" --> KPRD
-  KPRD -- "Dead letter" --> LDL
-  LREL -- "Poll NEW records" --> TLO
-  LREL -- "Key: Exchange ID or Deposit Address [Kafka]" --> KRS
-  TPO -- "Sums" --> TBAL
-  KRS -- "One record per poll" --> PRC
-  PRC -- "depositPosted and other Posting signals [gRPC]" --> TMP
-  PRC -- "Write-off or unassigned result" --> TWO
-  OPS -- "Ops read of Postings [HTTP via exchange-service]" --> API
-  API -- "Read" --> TBAL
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Teal rectangle, `[Processing unit: ...]` | Something triggered on its own |
-| Green cylinder | Data collection: `[Store: table]`, `[Store: view]` or `[Topic]` |
-| Amber | Platform runtime |
-| Edge label | The data element, and the transport when it leaves the container |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| Lane colour | Blue: exchange-service. Green: custody- and venue-service, and tables. Amber: ledger- and compliance-service. Purple: Kafka, Temporal and other pipelines. Grey: vendors. Yellow: people |
+| `DEAD LETTER` card | Where a record goes once its retries are spent; it is off the main path |
+| Unnumbered `READ ONLY` or `VIEW` card | The Ops read path, at any time; it changes nothing |
+| Containers | exchange-service and ledger-service are Spring Boot containers; Temporal is the workflow engine |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | Posting requesters (Workflow Activities, Write-off HTTP requests, Unassigned Deposits consumers) | Ask for a Posting | in exchange-service |
+| 2 | Posting requesters → `exchange_outbox_record` | `PostingRequestedEvent`, same transaction | MySQL |
+| 3 | Exchange Outbox relay (Namastack poller, every 2 s) → `exchange_outbox_record` | Poll NEW records | MySQL |
+| 4 | Exchange Outbox relay → `ledger-posting-requests` | Key: Exchange ID or Deposit Address | Kafka |
+| 5 | `ledger-posting-requests` → Posting Consumer (consumer group `ledger-service`) | Batch per poll | Kafka |
+| 6 | Posting Consumer → `posting`, `posting_entry`, `posting_refusal` (unique reference); `ledger_service_outbox_record` | Posting or refusal; `PostingProcessedEvent`, same transaction | MySQL |
+| 7 | Ledger Outbox relay (Namastack poller, every 2 s; 5 retries, then FAILED) → `ledger_service_outbox_record` | Poll NEW records | MySQL |
+| 8 | Ledger Outbox relay → `ledger-posting-results` | Key: Exchange ID or Deposit Address | Kafka |
+| 9 | `ledger-posting-results` → postingResult consumer (consumer group `exchange-service`) | One record per poll | Kafka |
+| 10 | postingResult consumer → Temporal | `depositPosted` and other Posting signals | gRPC |
+| 11 | postingResult consumer → `exchange_write_off`, `exchange_unassigned_deposit` | Write-off or unassigned result | MySQL |
+| 12 | Posting Consumer → `ledger-posting-requests-dlq` | After 3 attempts | Kafka |
+| 13 | `ledger-posting-requests-dlq` → Dead-letter consumer (consumer group `ledger-service-dead-letters`) | Dead letter | Kafka |
+| – | `posting` → `account_balance_view` (view) | Sums | MySQL |
+| – | Operator → Internal Ledger API (HTTP request, read-only) | Ops read of Postings | HTTP via exchange-service |
+| – | Internal Ledger API → `account_balance_view` | Read | MySQL |
 
 ## Six questions
 

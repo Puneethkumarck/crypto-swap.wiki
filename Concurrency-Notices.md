@@ -6,52 +6,30 @@
 
 ## Level 2
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![P5 Notices as numbered steps in five lanes: exchange-service, tables, Kafka, Postmark, Guest](img/conc_notices.svg)
 
-  subgraph EXC["exchange-service [Container: Spring Boot]"]
-    CHG["Status writers<br/>[Processing unit: Activities and HTTP requests]<br/>Exchange Aggregate"]:::component
-    XREL["Exchange Outbox relay<br/>[Processing unit: Namastack poller, every 2 s]"]:::component
-    NOT["Notifier<br/>[Processing unit: Kafka consumer group exchange-service-notifier]<br/>Postmark Adapter"]:::component
-    DLC["Dead-letter consumer<br/>[Processing unit: Kafka consumer group exchange-service-dead-letters]"]:::component
-    TEX[("exchange<br/>[Store: table]")]:::store
-    TOUT[("exchange_outbox_record<br/>[Store: table]")]:::store
-    TNO[("exchange_notice<br/>[Store: table, one per Exchange and kind]")]:::store
-    TTOK[("exchange_action_token<br/>[Store: table]")]:::store
-  end
-
-  KST[("exchange-exchange-status-notifications<br/>[Topic]")]:::store
-  KSTD[("exchange-exchange-status-notifications-dlq<br/>[Topic]")]:::store
-  PM["Postmark<br/>[External system]"]:::external
-  G(["Guest<br/>[Persona]"]):::person
-
-  CHG -- "Stage and Status" --> TEX
-  CHG -- "ExchangeStatusChangedEvent, same transaction" --> TOUT
-  XREL -- "Poll NEW records" --> TOUT
-  XREL -- "Key: Exchange ID [Kafka]" --> KST
-  KST -- "One record per poll" --> NOT
-  NOT -- "Read Exchange, check notice" --> TEX
-  NOT -- "New action token" --> TTOK
-  NOT -- "Email [HTTPS]" --> PM
-  NOT -- "Record notice after send" --> TNO
-  NOT -- "After 5 attempts [Kafka]" --> KSTD
-  KSTD -- "Dead letter" --> DLC
-  PM -- "Email with action link" --> G
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Teal rectangle, `[Processing unit: ...]` | Something triggered on its own |
-| Green cylinder | Data collection: `[Store: table]` or `[Topic]` |
-| Dashed border | External system |
-| Stadium | Persona |
-| Edge label | The data element, and the transport when it leaves the container |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| Lane colour | Blue: exchange-service. Green: custody- and venue-service, and tables. Amber: ledger- and compliance-service. Purple: Kafka, Temporal and other pipelines. Grey: vendors. Yellow: people |
+| `DEAD LETTER` card | Where a record goes once its retries are spent; it is off the main path |
+| Containers | exchange-service is a Spring Boot container |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | Status writers (Activities and HTTP requests, Exchange Aggregate) → `exchange`, `exchange_outbox_record` | Stage and Status; `ExchangeStatusChangedEvent` in the same transaction | MySQL |
+| 2 | Exchange Outbox relay (Namastack poller, every 2 s) → `exchange_outbox_record` | Poll NEW records | MySQL |
+| 3 | Exchange Outbox relay → `exchange-exchange-status-notifications` | Status change, key: Exchange ID | Kafka |
+| 4 | `exchange-exchange-status-notifications` → Notifier (consumer group `exchange-service-notifier`, Postmark Adapter) | One record per poll | Kafka |
+| 5 | Notifier → `exchange`, `exchange_notice`, `exchange_action_token` | Read the Exchange, check the notice; new action token | MySQL |
+| 6 | Notifier → Postmark | Email | HTTPS |
+| 7 | Notifier → `exchange_notice` (one per Exchange and kind) | Record the notice after the send | MySQL |
+| 8 | Postmark → Guest | Email with action link | Email |
+| 9 | Notifier → `exchange-exchange-status-notifications-dlq` | After 5 attempts | Kafka |
+| 10 | `exchange-exchange-status-notifications-dlq` → Dead-letter consumer (group `exchange-service-dead-letters`) | Dead letter | Kafka |
 
 ## Six questions
 

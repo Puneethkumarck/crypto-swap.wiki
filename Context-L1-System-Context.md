@@ -2,51 +2,39 @@
 
 **Reader:** management and anyone new to the project. **Question:** who uses crypto-swap, and what does it depend on?
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
+![crypto-swap system context in four layers: the Guest, the planned Delegate and the Operator; crypto-swap; the Guest's wallet and the vendors BitGo, Binance, Didit and Postmark; and the blockchain networks](img/ctx_l1_system_context.svg)
 
-  G(["Guest<br/>[Persona: external]<br/>Swaps one coin for another, no account"]):::person
-  D(["Delegate<br/>[Persona: external, planned]<br/>AI agent acting for a Guest"]):::person
-  O(["Operator<br/>[Persona: internal]<br/>Reviews, recovers and approves"]):::person
-
-  CS["crypto-swap<br/>[Software system]<br/>Estimates, holds the deposit, trades on a Venue,<br/>records the Ledger, pays out"]:::container
-
-  W["Guest wallet<br/>[External system]<br/>Guest's own wallet"]:::external
-  CHAIN["Blockchain networks<br/>[External system]<br/>Bitcoin and Ethereum (USDT, USDC as ERC-20)"]:::external
-  BG["BitGo<br/>[External system: custody vendor]<br/>Holds keys, Deposit Addresses, sends"]:::external
-  BN["Binance<br/>[External system: Venue]<br/>Prices, Venue Orders, withdrawals"]:::external
-  DI["Didit<br/>[External system: screening vendor]<br/>Address and transfer risk"]:::external
-  PM["Postmark<br/>[External system: email vendor]<br/>Delivers email notices"]:::external
-
-  G -- "Pair, amount, Recipient and Refund Address, approvals" --> CS
-  CS -- "Estimate, Deposit Address, Status" --> G
-  D -. "Same Guest API, with Minimum Receive (planned, ADR-0006)" .-> CS
-  O -- "Review decisions, recoveries, write-off approvals" --> CS
-  CS -- "Exchanges, Postings, compliance records" --> O
-  W -- "Deposit coins" --> CHAIN
-  CHAIN -- "Payout and refund coins" --> W
-  CS -- "Address requests, transfer requests" --> BG
-  BG -- "Deposit Address, transfer webhooks and details" --> CS
-  BG <-->|"On-chain transfers"| CHAIN
-  CS -- "Price requests, Venue Orders, withdrawals" --> BN
-  BN -- "Prices, fills, credits, withdrawal status" --> CS
-  BN <-->|"On-chain deposits and withdrawals"| CHAIN
-  CS -- "Address or transfer to screen" --> DI
-  DI -- "Risk result" --> CS
-  CS -- "Email notice" --> PM
-  PM -- "Email" --> G
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, grey | Persona |
-| Rectangle, blue | The crypto-swap system |
-| Rectangle, dashed border | External system |
-| Solid arrow | Data flow, pointing the way data moves, labelled with the data |
-| Dotted arrow | Planned flow, not built in v1 |
+| Numbered band | One layer. Read top to bottom: each layer uses the one below it |
+| Box | An element: name, [type: technology], what it does |
+| Box directly under another | The lower box is what the upper one uses |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | Parts, routes or topics the element holds |
+| Dashed border | Outside the system |
+| Colour | Blue: ours, applications. Purple: platform. Green: money movers. Amber: books and checks. Teal: front door. Grey: people and vendors |
+| `planned` in the type line | Decided but not built in v1 (ADR-0006) |
+| Guest wallet under the Guest | The Guest's own wallet, outside crypto-swap; crypto-swap never calls it |
+
+| # | From → to | What it carries |
+|---|---|---|
+| 1 | Guest → crypto-swap | Pair, amount, Recipient and Refund Address, approvals |
+| 2 | crypto-swap → Guest | Estimate, Deposit Address, Status |
+| 3 | Delegate → crypto-swap | Same Guest API, with Minimum Receive (planned, ADR-0006) |
+| 4 | Operator → crypto-swap | Review decisions, recoveries, write-off approvals |
+| 5 | crypto-swap → Operator | Exchanges, Postings, compliance records |
+| 6 | Guest wallet → Blockchain networks | Deposit coins |
+| 7 | Blockchain networks → Guest wallet | Payout and refund coins |
+| 8 | crypto-swap → BitGo | Address requests, transfer requests |
+| 9 | BitGo → crypto-swap | Deposit Address, transfer webhooks and details |
+| 10 | BitGo ↔ Blockchain networks | On-chain transfers |
+| 11 | crypto-swap → Binance | Price requests, Venue Orders, withdrawals |
+| 12 | Binance → crypto-swap | Prices, fills, credits, withdrawal status |
+| 13 | Binance ↔ Blockchain networks | On-chain deposits and withdrawals |
+| 14 | crypto-swap → Didit | Address or transfer to screen |
+| 15 | Didit → crypto-swap | Risk result |
+| 16 | crypto-swap → Postmark | Email notice |
+| 17 | Postmark → Guest | Email |
 
 ## Narrative
 

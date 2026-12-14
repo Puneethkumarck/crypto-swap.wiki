@@ -6,83 +6,46 @@ Sources: `local/compose.yaml`, `local/proxy/nginx.conf`, `local/sandbox.sh`, `lo
 
 `local/sandbox.sh up` starts the compose stack, builds the five boot jars from the working tree, starts each jar on the host with `SPRING_PROFILES_ACTIVE=local`, waits for each `/actuator/health`, then starts the website's dev server.
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![Local sandbox as six layers: developer, entry points, host processes for website and exchange-service, host processes for the four domain services, the compose project, vendor test environments](img/dep_l3_local.svg)
 
-  G(["Developer as Guest<br/>[Persona: Guest]<br/>Browser"]):::person
-  O(["Developer as Operator<br/>[Persona: Operator]<br/>curl with the ops-local key"]):::person
-  DV(["Developer<br/>[Persona: employee]<br/>Runs and inspects the sandbox"]):::person
-
-  subgraph LAPTOP["Developer laptop [Environment: local sandbox]"]
-    subgraph HOSTP["Host processes [Resource: macOS or Linux]"]
-      SB["local/sandbox.sh<br/>[Resource: script]"]:::component
-      WEB["website<br/>[Container: Next.js dev server]<br/>W1 to W5, port 3000"]:::container
-      EX["exchange-service<br/>[Container: Spring Boot jar]<br/>E1 to E19, 8070, management 9070"]:::container
-      CU["custody-service<br/>[Container: Spring Boot jar]<br/>C1 to C8, 8071, management 9071"]:::container
-      VE["venue-service<br/>[Container: Spring Boot jar]<br/>V1 to V6, 8072, management 9072"]:::container
-      LE["ledger-service<br/>[Container: Spring Boot jar]<br/>L1 to L4, 8073, management 9073"]:::container
-      CO["compliance-service<br/>[Container: Spring Boot jar]<br/>O1 to O6, 8074, management 9074"]:::container
-    end
-    subgraph DOCK["crypto-swap-local [Resource: Docker compose project]"]
-      PX["proxy<br/>[Container: platform, nginx 1.29]<br/>Ingress, port 3100"]:::infra
-      DB[("mysql<br/>[Store: MySQL 8.4]<br/>5 databases, host port 3307")]:::store
-      K[("kafka<br/>[Container: platform, Kafka 4.4.0]<br/>port 9092")]:::infra
-      T["temporal<br/>[Container: platform, Temporal dev server]<br/>7233, UI 8233"]:::infra
-      BX["bitgo-express<br/>[Container: vendor proxy, amd64]<br/>port 3080"]:::infra
-      BS["binance-stub<br/>[Container: Python stub]<br/>port 8090"]:::infra
-    end
-  end
-
-  TUN["ngrok or cloudflared<br/>[External system: tunnel, optional]"]:::external
-  BG["BitGo test environment<br/>[External system]"]:::external
-  DI["Didit sandbox<br/>[External system]"]:::external
-  PM["Postmark API, test token<br/>[External system]"]:::external
-  RPC["Ethereum Hoodi public RPC<br/>[External system]"]:::external
-
-  G -- "Pages and /v1/guest [HTTP 3100]" --> PX
-  PX -- "/ to host.docker.internal:3000 [HTTP]" --> WEB
-  PX -- "/v1/ to host.docker.internal:8070, sets X-Client-IP [HTTP]" --> EX
-  O -- "/ops/v1 with Bearer key [HTTP 8070]" --> EX
-  DV -- "Temporal UI [HTTP 8233]" --> T
-  DV -- "Stub switches [HTTP 8090]" --> BS
-  DV -- "up, status, down" --> SB
-
-  BG -- "Webhook [HTTPS]" --> TUN
-  TUN -- "/webhooks/bitgo/transfers [HTTP 8071]" --> CU
-
-  EX -- "/internal/v1 [HTTP 8071]" --> CU
-  EX -- "/internal/v1 [HTTP 8072]" --> VE
-  EX -- "/internal/v1 [HTTP 8073]" --> LE
-  EX -- "/internal/v1 [HTTP 8074]" --> CO
-  EX -- "Worker, client [gRPC 7233]" --> T
-  HOSTP -- "Each service: produce and consume [Kafka 9092]" --> K
-  HOSTP -- "Each service: own database [JDBC 3307]" --> DB
-
-  CU -- "Wallet calls [HTTP 3080]" --> BX
-  BX -- "BitGo API [HTTPS]" --> BG
-  VE -- "Binance REST [HTTP 8090]" --> BS
-  BS -- "Deposit amounts by tx hash [HTTPS JSON-RPC]" --> RPC
-  CO -- "Screening [HTTPS]" --> DI
-  EX -- "Email notice [HTTPS]" --> PM
-  SB -- "Health, each service [HTTP 9070 to 9074]" --> EX
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, grey | Persona; here the developer also plays the Guest and the Operator |
-| Outer subgraph | The environment; inner subgraphs are resources (host OS, compose project) |
-| Blue | Our code: a service jar or the website, with the context components it holds |
-| Amber | Platform or stand-in container we run but do not write |
-| Green cylinder | Store |
+| Numbered band | One layer. Read top to bottom: each layer opens connections to the one below it |
+| Box | An element: name, [type: technology], what it holds or does |
+| Box directly under another | The lower box is what the upper one connects to, unless a strip chip, the box's own text or the Connections table names another source |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the port or route |
+| Chips in a box | Ports (`application : management`), routes or targets the element holds |
 | Dashed border | External system, reached over the internet |
-| Arrow | Accesses: from the element that opens the connection to its target, labelled with route and `[protocol port]` |
-| Arrow from the host-process box | Every service opens that connection (`DATABASE_HOST=localhost`, `KAFKA_BOOTSTRAP_SERVERS` default `localhost:9092`) |
+| Dashed frame in a band | A resource that holds the boxes: the host OS (macOS or Linux) for the host processes, and the compose project |
+| Colour | Blue: our code, a service jar or the website. Green and amber: the domain services, as in the context view; green also the MySQL store. Purple: platform containers. Teal: the ingress. Grey: personas, vendors and their stand-ins |
+| Each service | Every service opens that connection (`DATABASE_HOST=localhost`, `KAFKA_BOOTSTRAP_SERVERS` default `localhost:9092`) |
+
+## Connections
+
+Each row is one connection, from the element that opens it to its target. Rows that skip a layer or go upward are only here.
+
+| From | To | Route | Protocol, port |
+|---|---|---|---|
+| Developer as Guest | proxy | Pages and `/v1/guest` | HTTP 3100 |
+| proxy | website | `/` to `host.docker.internal:3000` | HTTP |
+| proxy | exchange-service | `/v1/` to `host.docker.internal:8070`, sets `X-Client-IP` | HTTP |
+| Developer as Operator | exchange-service, bypassing proxy | `/ops/v1` with Bearer key | HTTP 8070 |
+| Developer | temporal | Temporal UI | HTTP 8233 |
+| Developer | binance-stub | Stub switches | HTTP 8090 |
+| Developer | `local/sandbox.sh` | `up`, `status`, `down` | Runs the script |
+| `local/sandbox.sh` | Each service | Health | HTTP 9070 to 9074 |
+| BitGo test environment | Tunnel | Webhook | HTTPS |
+| Tunnel | custody-service, bypassing proxy | `/webhooks/bitgo/transfers` | HTTP 8071 |
+| exchange-service | custody, venue, ledger, compliance | `/internal/v1` | HTTP 8071, 8072, 8073, 8074 |
+| exchange-service | temporal | Worker, client | gRPC 7233 |
+| Each service | kafka | Produce and consume | Kafka 9092 |
+| Each service | mysql | Own database | JDBC 3307 |
+| custody-service | bitgo-express | Wallet calls | HTTP 3080 |
+| bitgo-express | BitGo test environment | BitGo API | HTTPS |
+| venue-service | binance-stub | Binance REST | HTTP 8090 |
+| binance-stub | Ethereum Hoodi public RPC | Deposit amounts by tx hash | HTTPS JSON-RPC |
+| compliance-service | Didit sandbox | Screening | HTTPS |
+| exchange-service | Postmark API, test token | Email notice | HTTPS |
 
 ## Ports
 

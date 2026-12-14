@@ -13,65 +13,40 @@
 
 ## Sequence
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor OPR as Operator
-  participant WF as Exchange Workflow
-  participant ACT as Workflow Activities
-  participant OUT as Exchange Outbox
-  participant RC as Result Consumers
-  participant OPS as Ops Console API
-  participant SC as Screening Consumers
-  participant POL as Compliance Policy
-  participant OAPI as Internal Compliance API
-  participant COUT as Compliance Outbox
-  participant DI as Didit
-
-  WF->>ACT: requestScreening [Temporal Activity]
-  ACT->>OUT: Stage DEPOSIT_SCREENING_TRIGGERED, DepositScreeningRequest reference exchangeId:DEPOSIT_SCREENING_TRIGGERED [outbox row, same MySQL transaction]
-  ACT-->>WF: ResultWait with EXCHANGE_SCREENING_TIMEOUT, 30 min
-  OUT-->>SC: DepositScreeningRequest deposit address, transaction hash, Asset, amount [Kafka compliance-deposit-screening-requests]
-  alt reference already on record
-    Note over SC: Same deposit: nothing published again.<br/>Another deposit under it: refused, retried, then the dead-letter topic.
-  else a new reference
-    SC->>DI: POST /v3/transactions/ through the Didit Adapter [HTTPS]
-    DI-->>SC: clear or flagged, or unavailable on a timeout, 5xx, 429 or 418
-    SC->>POL: decide with the deposit rules
-    POL-->>SC: clear gives PROCEED, flagged and unavailable give HOLD by default
-    SC->>COUT: DepositScreening saved in the compliance record, DepositScreeningDecision [same MySQL transaction]
-  end
-  COUT-->>RC: DepositScreeningDecision key exchangeId [Kafka compliance-deposit-screening-results]
-  RC-->>WF: signal depositScreened reference and decision [Temporal]
-  alt PROCEED
-    WF->>ACT: applyScreening PROCEED
-    ACT->>ACT: Stage DEPOSIT_SCREENING_COMPLETED, on to the drift check (UC-06)
-  else HOLD or REFUSE
-    WF->>ACT: applyScreening
-    ACT->>ACT: DEPOSIT_SCREENING_COMPLETED then DEPOSIT_HELD, Status Verifying for DEPOSIT_SCREENING
-    OPR->>OPS: POST /ops/v1/exchanges/:exchangeId/review-decision RELEASE or REFUND, reason [HTTP, operator key]
-    OPS->>OAPI: POST /internal/v1/compliance-records/:exchangeId/review-decisions, recorded before anything else [HTTP]
-    OPS->>OUT: Stage DEPOSIT_RELEASED or DEPOSIT_REFUSED, operator action recorded, ReviewSignalEntry [outbox row, same MySQL transaction]
-    OUT-->>WF: signal reviewDecided [Temporal]
-    WF->>ACT: reviewOutcome, a read
-    alt RELEASE
-      ACT-->>WF: RELEASE, on to the drift check (UC-06)
-    else REFUND
-      ACT-->>WF: REFUND, refund with reason REVIEW_REFUSED, the Refund Address screened again first
-    end
-  else no decision within 30 min
-    WF->>ACT: screeningTimedOut
-    ACT->>ACT: Stage DEPOSIT_SCREENING_FAILED, delayed, waits for an operator's recovery
-  end
-```
+![UC-05: a deposit is screened and, if held, reviewed by an operator, as 24 numbered steps](img/uc05_screen_a_deposit.svg)
 
 | Notation | Meaning |
 |---|---|
-| `->>` | Synchronous call: Temporal Activity, in-process call or HTTP request |
-| `-->>` | Reply, or an asynchronous message: a Kafka event or a Temporal signal |
-| `[Kafka topic]` | Written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014). Topic names come from `KAFKA_TOPIC_*` with these defaults. |
-| `[outbox row]` | Written in the same MySQL transaction as the change; relayed after commit |
-| `:exchangeId` | Path placeholder; Mermaid text cannot hold braces |
+| Coloured header band | A layer, in the same left-to-right order in every use case |
+| Bar with a number | One step, from the numbered end (the caller) to the solid bar end (the callee) |
+| Dashed bar | A reply |
+| Pill in one lane | Work inside one participant |
+| Frame with a tab | `alt`: one branch runs, branches split by a dashed `else` line. `opt`: runs only if the condition holds. `loop`: repeats |
+| Note | A fact that holds for the steps around it |
+| Dashed bar from an outbox or the Result Consumers | An asynchronous message: a Kafka event or a Temporal signal, sent after commit |
+
+| Step | Detail |
+|---|---|
+| 1, 12, 14, 20, 23 | Temporal Activities |
+| 2 | Stage `DEPOSIT_SCREENING_TRIGGERED` and a `DepositScreeningRequest`, reference `exchangeId:DEPOSIT_SCREENING_TRIGGERED`, as an outbox row in the same MySQL transaction; relayed after commit |
+| 3 | `ResultWait` with `EXCHANGE_SCREENING_TIMEOUT`, 30 min |
+| 4 | Kafka `compliance-deposit-screening-requests`: deposit address, transaction hash, Asset, amount |
+| 4, 10 | Written through the publisher's transactional outbox, keyed by the Exchange ID (ADR-0014). Topic names come from `KAFKA_TOPIC_*`; these are the defaults |
+| 5 | `POST /v3/transactions/` through the Didit Adapter, over HTTPS |
+| 6 | Unavailable on a timeout, 5xx, 429 or 418 |
+| 8 | Clear gives PROCEED; flagged and unavailable give HOLD by default |
+| 9 | `DepositScreening` saved in the compliance record and a `DepositScreeningDecision` written, in the same MySQL transaction |
+| 10 | Kafka `compliance-deposit-screening-results`, key exchangeId |
+| 11 | Temporal signal `depositScreened` with reference and decision |
+| 13 | Stage `DEPOSIT_SCREENING_COMPLETED`, on to the drift check (UC-06) |
+| 15 | `DEPOSIT_SCREENING_COMPLETED` then `DEPOSIT_HELD`, Status Verifying for `DEPOSIT_SCREENING` |
+| 16 | `POST /ops/v1/exchanges/:exchangeId/review-decision` with RELEASE or REFUND and a reason, over HTTP with the operator key |
+| 17 | Internal Compliance API: `POST /internal/v1/compliance-records/:exchangeId/review-decisions` over HTTP, recorded before anything else |
+| 18 | Stage `DEPOSIT_RELEASED` or `DEPOSIT_REFUSED`, the operator action and a `ReviewSignalEntry` outbox row, in the same MySQL transaction; relayed after commit |
+| 19 | Temporal signal `reviewDecided` |
+| 21 | On to the drift check (UC-06) |
+| 22 | Refund with reason `REVIEW_REFUSED`; the Refund Address is screened again first |
+| 24 | Stage `DEPOSIT_SCREENING_FAILED`, delayed; waits for an operator's recovery |
 
 ## Narrative
 

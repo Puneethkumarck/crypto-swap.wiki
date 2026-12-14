@@ -4,60 +4,40 @@
 
 compliance-service screens addresses and transfers through Didit, turns each result into proceed, hold or refuse under the Compliance policy, and keeps the compliance record apart from the Exchange record. exchange-service only ever sees a decision. Paths below are relative to `compliance-service/compliance-service/src/main/java/com/cryptoswap/compliance/`.
 
-```mermaid
-flowchart LR
-  classDef person fill:#e5e7eb,stroke:#374151
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
-  classDef container fill:#bfdbfe,stroke:#1e3a8a
-  classDef component fill:#ccfbf1,stroke:#115e59
-  classDef store fill:#bbf7d0,stroke:#166534
-  classDef infra fill:#fde68a,stroke:#92400e
+![compliance-service components in five hexagonal layers: callers (exchange-service, Kafka request topics), inbound adapters (Internal Compliance API, Screening Consumers), domain (Compliance Review, Compliance Policy), outbound adapters (Didit Adapter, Compliance Outbox), dependencies (the compliance_service database, Didit, Kafka result topics)](img/ctx_l3_compliance_service.svg)
 
-  EX["exchange-service<br/>[Container: Spring Boot]<br/>Guest and Ops APIs, Exchange Workflow"]:::container
-  KIN[("compliance request topics<br/>[Topic: Kafka]<br/>compliance-deposit-screening-requests, compliance-address-screening-requests")]:::store
-  KOUT[("compliance result topics<br/>[Topic: Kafka]<br/>compliance-deposit-screening-results, compliance-address-screening-results")]:::store
-  DI["Didit<br/>[External system: screening vendor]<br/>Address and transfer risk"]:::external
-
-  subgraph COS["compliance-service [Container: Spring Boot]"]
-    O1["Screening Consumers<br/>[Component: Kafka consumers]<br/>Deposit and address screening requests"]:::component
-    O2["Compliance Policy<br/>[Component: domain]<br/>Proceed, hold or refuse from the screening result"]:::component
-    O3["Compliance Review<br/>[Component: domain]<br/>Operator review decisions, KYC document references"]:::component
-    O4["Internal Compliance API<br/>[Component: REST controller]<br/>Recipient Address screening, compliance record"]:::component
-    O5["Didit Adapter<br/>[Component: HTTP client]<br/>Didit screening calls"]:::component
-    O6["Compliance Outbox<br/>[Component: transactional outbox]<br/>Publishes screening decisions"]:::component
-  end
-
-  DBO[("compliance_service<br/>[Store: MySQL]<br/>Screenings, review decisions, KYC references")]:::store
-
-  EX -- "DepositScreeningRequest, AddressScreeningRequest [Kafka]" --> KIN
-  KIN -- "Screening requests [Kafka]" --> O1
-  O1 -- "Deposit or Refund Address to screen, with its reference" --> O2
-  EX <-- "Address to screen, review decision, KYC link / screening decision, compliance record [HTTP /internal]" --> O4
-  O4 -- "Recipient Address or return destination to screen" --> O2
-  O4 -- "Review decision, KYC document link" --> O3
-  O2 -- "Address or transfer to screen" --> O5
-  O5 <-- "Screening request / risk result [HTTPS]" --> DI
-  O5 -- "Screening result" --> O2
-  O2 -- "Decision" --> O4
-  O3 -- "Review record" --> O4
-  O2 -- "DepositScreeningDecision, AddressScreeningDecision" --> O6
-  O6 -- "Screening decisions [Kafka]" --> KOUT
-  KOUT -- "Screening decisions [Kafka]" --> EX
-  O2 --- DBO
-  O3 --- DBO
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Rectangle, teal | Component of compliance-service |
-| Rectangle, blue | Neighbouring container we build |
-| Cylinder, green | Kafka topics, or the service's own database (undirected line: only this service touches it) |
-| Rectangle, dashed border | External system |
-| Box titled `compliance-service [Container]` | The container; nesting means *contains* |
-| Solid arrow | Data flow, pointing the way the data moves |
-| Two-headed arrow | Both directions; the label reads `out / in` from the left-hand element |
-| `[HTTP /internal]` | Synchronous call under `/internal/v1/**` ([ADR-0017](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0017-internal-routes-behind-the-network.md)) |
-| `[Kafka]` | Asynchronous event; compliance-service publishes only through its outbox ([ADR-0014](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0014-kafka-for-asynchronous-communication.md)). Consumed topics have `-dlt` dead-letter topics. |
+| Numbered band | One layer. Read top to bottom: each layer uses the one below it |
+| Box | An element: name, [type: technology], what it does |
+| Box directly under another | The lower box is what the upper one uses |
+| Dashed strip between layers | How the upper layer reaches the lower one; chips name the transport |
+| Chips in a box | Parts, routes or topics the element holds |
+| Dashed border | Outside the system |
+| Colour | Blue: ours, applications. Purple: platform. Green: money movers. Amber: books and checks. Teal: front door. Grey: people and vendors |
+| Box in the middle layers | A component of compliance-service; the type line starts with its ID (O1–O6) from [component-map.md](Context-Component-Map) |
+| Kafka at the top and at the bottom | The topics the service reads sit with the callers; the topics it writes, which exchange-service reads, sit with the dependencies |
+| Database box | The service's own database: only this service touches it |
+| `HTTP /internal` | Synchronous call under `/internal/v1/**` ([ADR-0017](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0017-internal-routes-behind-the-network.md)) |
+| `Kafka` | Asynchronous event; compliance-service publishes only through its outbox ([ADR-0014](https://github.com/Puneethkumarck/crypto-swap/blob/main/docs/adr/0014-kafka-for-asynchronous-communication.md)). Consumed topics have `-dlt` dead-letter topics. |
+
+| # | From → to | What it carries | Transport |
+|---|---|---|---|
+| 1 | exchange-service → compliance request topics | `DepositScreeningRequest`, `AddressScreeningRequest` on `compliance-deposit-screening-requests`, `compliance-address-screening-requests` | Kafka |
+| 2 | Request topics → O1 Screening Consumers | Screening requests | Kafka |
+| 3 | O1 → O2 Compliance Policy | Deposit or Refund Address to screen, with its reference | in process |
+| 4 | exchange-service ↔ O4 Internal Compliance API | Out: address to screen, review decision, KYC link. Back: screening decision, compliance record | HTTP `/internal` |
+| 5 | O4 → O2 | Recipient Address or return destination to screen | in process |
+| 6 | O4 → O3 Compliance Review | Review decision, KYC document link | in process |
+| 7 | O2 → O5 Didit Adapter | Address or transfer to screen | in process |
+| 8 | O5 ↔ Didit | Out: screening request. Back: risk result | HTTPS |
+| 9 | O5 → O2 | Screening result | in process |
+| 10 | O2 → O4 | Decision | in process |
+| 11 | O3 → O4 | Review record | in process |
+| 12 | O2 → O6 Compliance Outbox | `DepositScreeningDecision`, `AddressScreeningDecision` | in process |
+| 13 | O6 → compliance result topics (`compliance-deposit-screening-results`, `compliance-address-screening-results`) | Screening decisions | Kafka |
+| 14 | Result topics → exchange-service | Screening decisions | Kafka |
+| 15 | O2, O3 — compliance_service | Screenings, review decisions, KYC references | MySQL |
 
 ## Narrative
 

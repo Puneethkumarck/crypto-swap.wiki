@@ -4,71 +4,18 @@
 
 Observed in the specs `exchange-creation-website`, `exchange-creation`, `creation-limits`, `creation-pause`, `address-validation`, `compliance-screening`, `deposit-address-pool`, `exchange-workflow` and `exchange-tracker`.
 
-```mermaid
-flowchart TD
-  classDef actor fill:#fff,stroke:#333,stroke-width:2px
-  classDef manual fill:#fde68a,stroke:#92400e
-  classDef auto fill:#bfdbfe,stroke:#1e40af
-  classDef data fill:#bbf7d0,stroke:#166534
-  classDef constraint fill:#fecaca,stroke:#991b1b,stroke-dasharray:4
-  classDef connect fill:#e9d5ff,stroke:#6b21a8
+![P2 Create an Exchange as numbered steps in lanes: Guest, system, data, rules, other processes](img/fn_create_an_exchange.svg)
 
-  CPI1{{"From P1 Get an Estimate<br/>[Connection point]<br/>Estimate"}}:::connect
-  CPI2{{"From P7 Operate<br/>[Connection point]<br/>Creation pause"}}:::connect
-  G(["Guest<br/>[Persona: external]<br/>Has an Estimate"]):::actor
-  DL(["Delegate<br/>[Persona: external, planned]<br/>AI agent for a Guest"]):::actor
-  A1["Give Recipient Address, optional Refund Address and email<br/>[User action]"]:::manual
-  D1[/"Recipient Address, Refund Address, email<br/>[Data element]"/]:::data
-  A2["Review and confirm<br/>[User action]"]:::manual
-  S1["Make the action secret and idempotency key in the browser<br/>[System action]"]:::auto
-  D2[/"Action secret<br/>[Data element]"/]:::data
-  S2["Check creation limits and pause<br/>[System action]"]:::auto
-  C1["Attempts and open Exchanges capped per keyed IP hash (ADR-0027); paused pair refused<br/>[Constraint]"]:::constraint
-  S3["Make a fresh Estimate, validate and screen the addresses<br/>[System action]"]:::auto
-  C2["Invalid or not cleared address: creation refused, no Deposit Address taken<br/>[Constraint]"]:::constraint
-  S4["Reserve a Deposit Address from the pool<br/>[System action]"]:::auto
-  D3[/"Deposit Address<br/>[Data element]"/]:::data
-  S5["Record the Exchange with the secret's hash and start its Workflow<br/>[System action]"]:::auto
-  D4[/"Exchange ID, deadline, amount to send<br/>[Data element]"/]:::data
-  S6["Show deposit instructions and the private link; keep the Exchange in this browser<br/>[System action]"]:::auto
-  A3["Save the private link<br/>[User action]"]:::manual
-  D5[/"Private link: Exchange ID with the secret in the fragment<br/>[Data element]"/]:::data
-  CPO1{{"To P3 Execute an Exchange<br/>[Connection point]<br/>Exchange ID, Deposit Address, deadline"}}:::connect
-
-  CPI1 --> G
-  G --> A1
-  DL -.->|"planned: same Guest API with a Minimum Receive (ADR-0006)"| A2
-  A1 --> D1
-  D1 --> A2
-  A2 --> S1
-  S1 --> D2
-  D2 --> S2
-  CPI2 -.->|reference| S2
-  C1 -.- S2
-  S2 --> S3
-  C2 -.- S3
-  S3 --> S4
-  S4 --> D3
-  D3 --> S5
-  S5 --> D4
-  D4 --> S6
-  S6 --> A3
-  A3 --> D5
-  D4 --> CPO1
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Stadium, white, thick border | Persona |
-| Rectangle, amber | User action (manual) |
-| Rectangle, blue | System action (automatic) |
-| Parallelogram, green | Data element |
-| Rectangle, red, dashed border | Constraint |
-| Hexagon, purple | Connection point: data handed to or from another process |
-| Solid arrow | Process flow |
-| Dotted arrow `reference` | Reference data read when the step runs |
-| Dotted arrow with `planned` | A flow decided but not built |
-| Dotted line, no head | Constraint attached to a step |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| "If …" at the start of a card | The step or exit runs only on that branch; cards stacked in one column with "If" are alternatives |
+| Purple `FROM` card | Connection point: data handed in from another process or part, at the step in its column |
+| Purple `NEXT` card | Connection point: data handed on to another process or part; one without a number is a side exit on the branch it names |
+| Grey `PLANNED` card | A flow decided but not built |
 
 ## Narrative
 

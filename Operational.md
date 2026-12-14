@@ -6,168 +6,98 @@
 
 **State:** current, read from the code and specs on 2026-12-14. Every lane and participant uses a name from the [component map](Context-Component-Map), and every topic its real name. Processes come from the [functional view](Functional).
 
-**Notation.** The overview and the swimlane are Mermaid flowcharts in the swimlane style of the [metamodel](Metamodel). Each use case is a Mermaid sequence diagram under [sequences/](https://github.com/Puneethkumarck/crypto-swap/tree/main/docs/architecture/operational/sequences), with a legend under each diagram. Message transports are `[HTTP]` (public or ops route), `[HTTP /internal]` (private-network route, ADR-0017), `[HTTPS]` (vendor API), `[Kafka topic]` (through the sender's outbox, ADR-0014) and `[Temporal]` (Workflow start, signal or Activity, ADR-0024).
+**Notation.** The overview and the swimlane are boards: rows are lanes, cards sit left to right, and nothing is joined by arrows; the table under each says what passes between them. Each use case under [sequences/](https://github.com/Puneethkumarck/crypto-swap/tree/main/docs/architecture/operational/sequences) is a sequence of numbered step bars between lanes grouped by layer, with a legend and the step details under each diagram. Diagrams are built from the specs in [diagrams/](Diagrams). Message transports are `[HTTP]` (public or ops route), `[HTTP /internal]` (private-network route, ADR-0017), `[HTTPS]` (vendor API), `[Kafka topic]` (through the sender's outbox, ADR-0014) and `[Temporal]` (Workflow start, signal or Activity, ADR-0024).
 
 ## Overview: use cases linked by the data they hand each other
 
-```mermaid
-flowchart LR
-  classDef auto fill:#bfdbfe,stroke:#1e40af
-  classDef manual fill:#fde68a,stroke:#92400e
-  classDef external fill:#d1d5db,stroke:#374151,stroke-dasharray:4
+![Map of the 21 use cases in lanes by functional process, coloured by who drives them](img/ops_readme_1.svg)
 
-  W["Guest wallet and blockchain networks<br/>[External]"]:::external
-
-  subgraph P12["P1 and P2: Estimate and create"]
-    U01["UC-01 Get an Estimate"]:::auto
-    U02["UC-02 Create an Exchange"]:::auto
-    U20["UC-20 Pause Exchange creation"]:::manual
-  end
-  subgraph P3["P3 Execute an Exchange"]
-    U04["UC-04 Receive a deposit"]:::auto
-    U05["UC-05 Screen a deposit"]:::auto
-    U06["UC-06 Re-check and approve"]:::auto
-    U07["UC-07 Sweep to the Venue"]:::auto
-    U08["UC-08 Convert on the Venue"]:::auto
-    U09["UC-09 Pay out"]:::auto
-    U11["UC-11 Expire and release the Deposit Address"]:::auto
-  end
-  subgraph P45["P4 and P5: refunds and irregular deposits"]
-    U10["UC-10 Refund a deposit"]:::auto
-    U13["UC-13 Handle an extra deposit"]:::auto
-    U14["UC-14 Refund a cooldown deposit"]:::auto
-    U15["UC-15 Return an unassigned deposit"]:::manual
-  end
-  subgraph P6["P6 Notify and follow"]
-    U03["UC-03 Follow an Exchange"]:::auto
-    U12["UC-12 Notify the Guest"]:::auto
-  end
-  subgraph P7["P7 Operate"]
-    U16["UC-16 Operator views an Exchange"]:::manual
-    U17["UC-17 Review a held Exchange"]:::manual
-    U18["UC-18 Recover a stopped Exchange"]:::manual
-    U19["UC-19 Approve a write-off"]:::manual
-  end
-  U21["UC-21 Post to the Ledger"]:::auto
-
-  U01 -- "Estimate" --> U02
-  U20 -- "Paused scope" --> U02
-  U02 -- "Exchange ID, Deposit Address, deadline" --> U04
-  W -- "Deposit transfer" --> U04
-  U04 -- "Confirmed, posted deposit" --> U05
-  U05 -- "Proceed decision" --> U06
-  U05 -- "Hold decision" --> U17
-  U17 -- "Release or refund decision" --> U06
-  U06 -- "Amount cleared for the sweep" --> U07
-  U07 -- "Venue credit" --> U08
-  U08 -- "Proceeds less Venue fees" --> U09
-  U09 -- "Payout coins" --> W
-  U06 -- "Refund reason" --> U10
-  U10 -- "Refund coins" --> W
-  U02 -- "Deposit deadline" --> U11
-  U09 -- "Payout posted, cooldown start" --> U11
-  U10 -- "Refund posted, cooldown start" --> U11
-  U04 -- "Transfer the Exchange did not take" --> U13
-  U13 -- "Cooldown record" --> U14
-  U04 -- "Deposit with no Exchange ID" --> U15
-  U07 -- "Stopped step" --> U18
-  U18 -- "Retry, return or refund order" --> U10
-  U10 -- "Shortfall or drop loss" --> U19
-  U13 -- "Drop after return" --> U19
-  U15 -- "Drop after return" --> U19
-  U04 -- "Status change" --> U12
-  U12 -- "Action token" --> U03
-  U21 -- "Posting results" --> U16
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Blue rectangle | Use case the system drives |
-| Amber rectangle | Use case an Operator drives |
-| Grey, dashed border | Outside crypto-swap |
-| Subgraph | The functional process (P1 to P7) the use case implements |
-| Arrow | Data one use case hands to the next |
+| Card in this map | One use case; the label on it is its number. The map has no single order, so its cards carry no step number |
+| Column | In P1 to P5, roughly where the use case falls in an Exchange's life, left to right. In P6, P7 and the cross-cutting lane, placement carries no order |
+| Blue card | Use case the system drives |
+| Yellow card | Use case an Operator drives |
+| Grey card | Outside crypto-swap |
+| Row | A lane: the functional process (P1 to P7) the use case implements, what lies outside, or the cross-cutting use case |
 
-UC-21 serves every use case that posts: the Exchange Workflow, the Extra Deposit Workflow, Unassigned Deposits and Write-offs all publish to `ledger-posting-requests` and read `ledger-posting-results`. Only one of those arrows is drawn. Likewise every Status change, not only UC-04's, reaches UC-12 and UC-03.
+| From | Hands over | To |
+|---|---|---|
+| UC-01 Get an Estimate | Estimate | UC-02 |
+| UC-20 Pause Exchange creation | Paused scope | UC-02 |
+| UC-02 Create an Exchange | Exchange ID, Deposit Address, deadline | UC-04 |
+| Guest wallet and blockchain networks | Deposit transfer | UC-04 |
+| UC-04 Receive a deposit | Confirmed, posted deposit | UC-05 |
+| UC-05 Screen a deposit | Proceed decision | UC-06 |
+| UC-05 Screen a deposit | Hold decision | UC-17 |
+| UC-17 Review a held Exchange | Release or refund decision | UC-06 |
+| UC-06 Re-check and approve | Amount cleared for the sweep | UC-07 |
+| UC-07 Sweep to the Venue | Venue credit | UC-08 |
+| UC-08 Convert on the Venue | Proceeds less Venue fees | UC-09 |
+| UC-09 Pay out | Payout coins | Guest wallet and blockchain networks |
+| UC-06 Re-check and approve | Refund reason | UC-10 |
+| UC-10 Refund a deposit | Refund coins | Guest wallet and blockchain networks |
+| UC-02 Create an Exchange | Deposit deadline | UC-11 |
+| UC-09 Pay out | Payout posted, cooldown start | UC-11 |
+| UC-10 Refund a deposit | Refund posted, cooldown start | UC-11 |
+| UC-04 Receive a deposit | Transfer the Exchange did not take | UC-13 |
+| UC-13 Handle an extra deposit | Cooldown record | UC-14 |
+| UC-04 Receive a deposit | Deposit with no Exchange ID | UC-15 |
+| UC-07 Sweep to the Venue | Stopped step | UC-18 |
+| UC-18 Recover a stopped Exchange | Retry, return or refund order | UC-10 |
+| UC-10 Refund a deposit | Shortfall or drop loss | UC-19 |
+| UC-13 Handle an extra deposit | Drop after return | UC-19 |
+| UC-15 Return an unassigned deposit | Drop after return | UC-19 |
+| UC-04 Receive a deposit | Status change | UC-12 |
+| UC-12 Notify the Guest | Action token | UC-03 |
+| UC-21 Post to the Ledger | Posting results | UC-16 |
+
+UC-21 serves every use case that posts: the Exchange Workflow, the Extra Deposit Workflow, Unassigned Deposits and Write-offs all publish to `ledger-posting-requests` and read `ledger-posting-results`. The table lists only one of those hand-overs. Likewise every Status change, not only UC-04's, reaches UC-12 and UC-03.
 
 ## Swimlane: Execute an Exchange, main route
 
 The route where the deposit is screened clear, the fresh Estimate is within 2%, and conversion and payout succeed.
 
-```mermaid
-flowchart LR
-  subgraph LG["Guest [Persona]"]
-    s([Start]) --> g1["Pick pair and amount"]
-    g2["Give Recipient Address, optional Refund Address and email"]
-    g3["Send coins to the Deposit Address"]
-    g4(["Receive coins: Finished"])
-  end
-  subgraph LW["website [Container: Next.js]"]
-    w1["Exchange Form: Estimate, review, create with action secret"]
-    w2["Status Page: Deposit Address, Status"]
-  end
-  subgraph LX["exchange-service [Container: Spring Boot]"]
-    x0["Build Estimate"]
-    x1["Create Exchange, start Exchange Workflow"]
-    x2["Record deposit, request Posting, then screening"]
-    x3{"Screening proceeds?"}
-    x4{"Fresh Estimate within 2%?"}
-    x5["Request sweep, Venue Orders, payout"]
-    xs[("exchange_service: Exchange, Stage, outbox")]
-  end
-  subgraph LV["venue-service [Container: Spring Boot]"]
-    v1["Quote venue terms"]
-    v2["Watch credit, fill Venue Orders, withdraw"]
-  end
-  subgraph LC["custody-service [Container: Spring Boot]"]
-    c1["Reserve Deposit Address"]
-    c2["Report confirmed deposit"]
-    c3["Sweep to the Venue funding address"]
-  end
-  subgraph LL["ledger-service [Container: Spring Boot]"]
-    l1[("Postings: deposit, sweep, fills, payout")]
-  end
-  subgraph LO["compliance-service [Container: Spring Boot]"]
-    o1["Screen the deposit"]
-  end
+![Swimlane of the main route of an Exchange across the Guest, website and five services, as 18 numbered cards](img/ops_readme_2.svg)
 
-  g1 -- "Pair, amount" --> w1
-  w1 -- "Estimate request [HTTP /v1/guest]" --> x0
-  v1 -.->|"Venue terms [HTTP /internal]"| x0
-  x0 -- "Estimate" --> g2
-  g2 -- "Addresses, email" --> w1
-  w1 -- "Create request, action secret [HTTP /v1/guest]" --> x1
-  x1 -- "Exchange ID [HTTP /internal]" --> c1
-  x1 --> xs
-  c1 -- "Deposit Address" --> w2
-  w2 --> g3
-  g3 -- "Transfer, reported by BitGo" --> c2
-  c2 -- "DepositNotification [Kafka]" --> x2
-  x2 -- "PostingRequestedEvent [Kafka]" --> l1
-  l1 -- "PostingProcessedEvent [Kafka]" --> x2
-  x2 -- "DepositScreeningRequest [Kafka]" --> o1
-  o1 -- "DepositScreeningDecision [Kafka]" --> x3
-  x3 -- "Proceed: fresh venue terms" --> x4
-  x4 -- "Yes: RequestTransferCommand SWEEP_TO_VENUE [Kafka]" --> c3
-  c3 -- "TransferSettledEvent [Kafka]" --> x5
-  x5 -- "Watch, Venue Order, Withdraw commands [Kafka]" --> v2
-  v2 -- "Settled events [Kafka]" --> x5
-  x5 -- "Sweep, fill and payout Postings [Kafka]" --> l1
-  v2 -- "Coins to the Recipient Address" --> g4
-  x5 -- "Status Finished" --> w2
-```
-
-| Shape / style | Meaning |
+| Notation | Meaning |
 |---|---|
-| Subgraph | A lane: one persona or one container |
-| Rectangle | Activity |
-| Diamond | Decision; only the main-route answer is drawn |
-| Cylinder | Data at rest in the lane's own database |
-| Stadium | Start and finish |
-| Arrow label | The data passed and its transport |
-| Dotted arrow | Reference data read by the step |
+| Row | A lane: who acts, or what is held |
+| Numbered card | A step; read the numbers in order. Cards in one column happen together |
+| Card without a number | A fact the step beside it uses: configuration or a rule |
+| Label on a card | Kind of step; colour repeats it |
+| Card without a number (venue-service, Estimate column) | Reference data that card 3 reads |
+| `START`, `FINISH`, `DECISION`, `DATA` | Start and finish of the route; a decision, of which only the main-route answer is shown; data at rest in the lane's own database |
+| Column header | Phase of the route |
 
-**Narrative.** The Guest's Estimate comes from venue-service's terms through exchange-service's Guest API. Creating the Exchange reserves a Deposit Address in custody-service and starts the Exchange Workflow through the outbox. The Guest sends coins. custody-service reports the confirmed deposit on Kafka, and the Workflow has it posted in the Ledger and screened by compliance-service. On proceed, a fresh Estimate within 2% of the first lets the Workflow sweep the deposit to the Venue. It then asks venue-service to watch for the credit, fill Venue Orders and withdraw the proceeds to the Recipient Address, posting each step. The Guest follows the Status on the website and receives the coins. The detours (hold, drift, refuse, stop) are use cases UC-17, UC-06, UC-10 and UC-18. The dotted arrow is reference data the Estimator reads. exchange-service's Guest API, Exchange Workflow and outbox are folded into one lane, as are venue-service's executors, to keep the view at seven lanes.
+| From card | Hands over, transport | To card |
+|---|---|---|
+| 1 Pick pair and amount | Pair, amount | 2 Exchange Form |
+| 2 Exchange Form | Estimate request [HTTP /v1/guest] | 3 Build Estimate |
+| Quote venue terms (venue-service) | Venue terms [HTTP /internal], reference data | 3 Build Estimate |
+| 3 Build Estimate | Estimate | 4 Give addresses and email |
+| 4 Give addresses and email | Addresses, email | 2 Exchange Form |
+| 2 Exchange Form | Create request, action secret [HTTP /v1/guest] | 5 Create Exchange |
+| 5 Create Exchange | Exchange ID [HTTP /internal] | 6 Reserve Deposit Address |
+| 5 Create Exchange | Exchange, Stage, outbox rows | Data card in exchange-service (`exchange_service` database) |
+| 6 Reserve Deposit Address | Deposit Address | 7 Status Page |
+| 7 Status Page | Deposit Address shown | 8 Send coins |
+| 8 Send coins | Transfer, reported by BitGo | 9 Report confirmed deposit |
+| 9 Report confirmed deposit | `DepositNotification` [Kafka] | 10 Record deposit |
+| 10 Record deposit | `PostingRequestedEvent` [Kafka] | 11 Postings |
+| 11 Postings | `PostingProcessedEvent` [Kafka] | 10 Record deposit |
+| 10 Record deposit | `DepositScreeningRequest` [Kafka] | 12 Screen the deposit |
+| 12 Screen the deposit | `DepositScreeningDecision` [Kafka] | 13 Screening proceeds? |
+| 13 Screening proceeds? | Proceed: fresh venue terms | 14 Fresh Estimate within 2%? |
+| 14 Fresh Estimate within 2%? | Yes: `RequestTransferCommand` `SWEEP_TO_VENUE` [Kafka] | 15 Sweep to the Venue funding address |
+| 15 Sweep | `TransferSettledEvent` [Kafka] | 16 Request sweep, Venue Orders, payout |
+| 16 Request sweep, Venue Orders, payout | Watch, Venue Order, Withdraw commands [Kafka] | 17 Watch credit, fill, withdraw |
+| 17 Watch credit, fill, withdraw | Settled events [Kafka] | 16 Request sweep, Venue Orders, payout |
+| 16 Request sweep, Venue Orders, payout | Sweep, fill and payout Postings [Kafka] | 11 Postings |
+| 17 Watch credit, fill, withdraw | Coins to the Recipient Address | 18 Receive coins |
+| 16 Request sweep, Venue Orders, payout | Status Finished | 7 Status Page |
+
+**Narrative.** The Guest's Estimate comes from venue-service's terms through exchange-service's Guest API. Creating the Exchange reserves a Deposit Address in custody-service and starts the Exchange Workflow through the outbox. The Guest sends coins. custody-service reports the confirmed deposit on Kafka, and the Workflow has it posted in the Ledger and screened by compliance-service. On proceed, a fresh Estimate within 2% of the first lets the Workflow sweep the deposit to the Venue. It then asks venue-service to watch for the credit, fill Venue Orders and withdraw the proceeds to the Recipient Address, posting each step. The Guest follows the Status on the website and receives the coins. The detours (hold, drift, refuse, stop) are use cases UC-17, UC-06, UC-10 and UC-18. The card without a number is reference data the Estimator reads. exchange-service's Guest API, Exchange Workflow and outbox are folded into one lane, as are venue-service's executors, to keep the view at seven lanes.
 
 ## Use-case catalogue
 
@@ -219,23 +149,23 @@ The first three describe how the code is built and checked, not how the running 
 | Lane compliance-service | Swimlane | O1, O2 | Component map | traced |
 | Lane venue-service | Swimlane | V1, V2, V3, V4 | Component map | traced |
 | Lane ledger-service | Swimlane | L1, L2 | Component map | traced |
-| g3 Send coins to the Deposit Address | Swimlane | A1 "Send coins from own wallet" | Functional [P3 part A](Functional-Execute-An-Exchange) | traced |
-| c2 Report confirmed deposit | Swimlane | S1 "Learn of the transfer and match it" | Functional P3 part A | traced |
-| x2 Record deposit, request Posting | Swimlane | S2, S3 | Functional P3 part A | traced |
-| x3 Screening proceeds? and o1 | Swimlane | S4 "Screen the deposit", D2 decision | Functional P3 part A | traced |
-| x4 Fresh Estimate within 2%? | Swimlane | S5, constraint C2 | Functional P3 part A | traced |
-| c3 Sweep, v2 credit, fills, withdraw | Swimlane | S1 to S5 | Functional [P3 part B](Functional-Execute-An-Exchange) | traced |
-| l1 Postings | Swimlane | Posting tables of ledger-service | [Information: ledger-service](Information-Ledger-Service) | traced |
-| xs exchange_service store | Swimlane | Exchange, Stage history and outbox tables | [Information: exchange-service](Information-Exchange-Service) | traced |
-| Arrow "Exchange ID [HTTP /internal]" | Swimlane | `PUT /internal/v1/exchanges/{exchangeId}/deposit-address` | Component map, synchronous routes | traced |
-| Arrow "Venue terms [HTTP /internal]" | Swimlane | `GET` quotes, venue-service | Component map, synchronous routes | traced |
-| Arrows `[Kafka]` | Swimlane, sequences | Topics table | Component map, Kafka topics | traced |
+| Card 8 Send coins to the Deposit Address | Swimlane | A1 "Send coins from own wallet" | Functional [P3 part A](Functional-Execute-An-Exchange) | traced |
+| Card 9 Report confirmed deposit | Swimlane | S1 "Learn of the transfer and match it" | Functional P3 part A | traced |
+| Card 10 Record deposit, request Posting | Swimlane | S2, S3 | Functional P3 part A | traced |
+| Cards 12 Screen the deposit and 13 Screening proceeds? | Swimlane | S4 "Screen the deposit", D2 decision | Functional P3 part A | traced |
+| Card 14 Fresh Estimate within 2%? | Swimlane | S5, constraint C2 | Functional P3 part A | traced |
+| Cards 15 Sweep and 17 credit, fills, withdraw | Swimlane | S1 to S5 | Functional [P3 part B](Functional-Execute-An-Exchange) | traced |
+| Card 11 Postings | Swimlane | Posting tables of ledger-service | [Information: ledger-service](Information-Ledger-Service) | traced |
+| Data card: exchange_service store | Swimlane | Exchange, Stage history and outbox tables | [Information: exchange-service](Information-Exchange-Service) | traced |
+| Hand-over "Exchange ID [HTTP /internal]" | Swimlane | `PUT /internal/v1/exchanges/{exchangeId}/deposit-address` | Component map, synchronous routes | traced |
+| Hand-over "Venue terms [HTTP /internal]" | Swimlane | `GET` quotes, venue-service | Component map, synchronous routes | traced |
+| Hand-overs and steps `[Kafka]` | Swimlane, sequences | Topics table | Component map, Kafka topics | traced |
 | Refund Address screening at acceptance, return destination screening | UC-10, UC-13, UC-15 | `POST /internal/v1/screenings/recipient-address` | Component map, synchronous routes ("at creation" only) | contradiction |
 | Sell-back topic | UC-10 diagram 10.3 | `venue-place-order-commands` (code) | exchange-operator-recovery spec says `venue-order-commands` | contradiction |
 | Ops action reaches the Workflow | UC-17, UC-18 | Signals through the outbox (no update methods in code) | ADR-0005 says "signals or updates" | contradiction |
 | `ReleaseDepositAddressConsumer` | UC-11 | C3 Deposit Address Pool | Component map lists only `domain/depositaddress` | gap |
 | Result Consumers applying results with no Workflow | UC-15, UC-19, UC-13 (closed records) | E11 Result Consumers | Component map says "Turn result events into Workflow signals" | gap |
-| Functional P3 to P7 | Functional view | UC-01 to UC-21 | This catalogue, Overview subgraphs | traced |
+| Functional P3 to P7 | Functional view | UC-01 to UC-21 | This catalogue, Overview lanes | traced |
 
 ## Open questions
 
